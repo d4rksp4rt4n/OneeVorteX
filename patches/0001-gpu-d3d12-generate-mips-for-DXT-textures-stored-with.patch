@@ -1,0 +1,606 @@
+From 47fd8e2cc42683e76ecdae6aa4b3fc06c1edfd8b Mon Sep 17 00:00:00 2001
+From: DarkSpartan <207895001+d4rksp4rt4n@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 17:52:16 -0300
+Subject: [PATCH] gpu/d3d12: generate mips for DXT textures stored without them
+
+Add gpu.xenos.generate_missing_mips (default off). When on, unsigned 2D
+DXT1/3/5 textures whose fetch constant has no mips are decompressed to
+RGBA8 on load, given a full host mip chain, and filled level by level by
+a new box filter compute shader (texture_mip_generate.cs.hlsl). The
+sampler filters across those levels and anisotropic filtering applies.
+Formats with signed views (8888, DXN, DXT5A) are left as they are.
+---
+ src/gpu/xenos/d3d12/texture_cache.cpp         | 131 ++++++++-
+ src/gpu/xenos/d3d12/texture_cache.h           |  23 +-
+ .../d3d12_5_1/texture_mip_generate_cs.h       | 262 ++++++++++++++++++
+ .../shaders/texture_mip_generate.cs.hlsl      |  31 +++
+ src/gpu/xenos/xenos_settings.h                |   4 +
+ 5 files changed, 441 insertions(+), 10 deletions(-)
+ create mode 100644 src/gpu/xenos/shaders/bytecode/d3d12_5_1/texture_mip_generate_cs.h
+ create mode 100644 src/gpu/xenos/shaders/texture_mip_generate.cs.hlsl
+
+diff --git a/src/gpu/xenos/d3d12/texture_cache.cpp b/src/gpu/xenos/d3d12/texture_cache.cpp
+index c0da0cc..5baaab1 100644
+--- a/src/gpu/xenos/d3d12/texture_cache.cpp
++++ b/src/gpu/xenos/d3d12/texture_cache.cpp
+@@ -76,6 +76,7 @@ namespace shaders {
+ #include "../shaders/bytecode/d3d12_5_1/texture_load_r5g5b6_b5g6r5_swizzle_rbga_scaled_cs.h"
+ #include "../shaders/bytecode/d3d12_5_1/texture_load_r5g6b5_b5g6r5_cs.h"
+ #include "../shaders/bytecode/d3d12_5_1/texture_load_r5g6b5_b5g6r5_scaled_cs.h"
++#include "../shaders/bytecode/d3d12_5_1/texture_mip_generate_cs.h"
+ }  // namespace shaders
+ 
+ const D3D12TextureCache::HostFormat D3D12TextureCache::kHostFormats[64] = {
+@@ -552,6 +553,11 @@ bool D3D12TextureCache::Initialize() {
+       }
+     }
+   }
++  *(mip_generate_pipeline_.ReleaseAndGetAddressOf()) = gpu::d3d12::objects::CreateComputePipeline(
++      device, shaders::kTextureMipGenerateCS, sizeof(shaders::kTextureMipGenerateCS), load_root_signature_.Get());
++  if (!mip_generate_pipeline_) {
++    REXGPU_FAIL(false, "D3D12TextureCache: Failed to create the mip generation pipeline");
++  }
+ 
+   srv_descriptor_cache_allocated_ = 0;
+ 
+@@ -915,6 +921,14 @@ D3D12TextureCache::SamplerParameters D3D12TextureCache::GetSamplerParameters(
+                                         : binding.mip_filter;
+   bool min_mag_linear = (mag_filter == xenos::TextureFilter::kLinear) &&
+                         (min_filter == xenos::TextureFilter::kLinear);
++  // Mip generation targets have host mips the fetch constant does not describe, so filter across
++  // them. A texture without generated mips has a single level view, so this changes nothing there.
++  if (!has_mips && mip_max_level == 0 && min_mag_linear &&
++      fetch.dimension == xenos::DataDimension::k2DOrStacked &&
++      GetXenosSettings().generate_missing_mips.Get()) {
++    has_mips = true;
++    mip_filter = xenos::TextureFilter::kLinear;
++  }
+   bool mip_filter_bilinear_or_trilinear =
+       mip_filter == xenos::TextureFilter::kPoint || mip_filter == xenos::TextureFilter::kLinear;
+   bool mip_base_map = mip_filter == xenos::TextureFilter::kBaseMap;
+@@ -1370,7 +1384,7 @@ TextureCache::LoadShaderIndex D3D12TextureCache::GetLoadShaderIndex(TextureKey k
+   if (key.signed_separate) {
+     return host_format.load_shader_signed;
+   }
+-  if (IsDecompressionNeeded(key.format, key.GetWidth(), key.GetHeight())) {
++  if (IsDecompressionNeeded(key)) {
+     return host_format.load_shader_decompress;
+   }
+   return host_format.load_shader;
+@@ -1452,12 +1466,14 @@ std::unique_ptr<TextureCache::Texture> D3D12TextureCache::CreateTexture(TextureK
+     desc.Height *= GetDrawResolutionScaleY();
+   }
+   desc.DepthOrArraySize = key.GetDepthOrArraySize();
+-  desc.MipLevels = key.mip_max_level + 1;
++  desc.MipLevels = GetHostMipLevels(key);
+   desc.SampleDesc.Count = 1;
+   desc.SampleDesc.Quality = 0;
+   desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+-  // Untiling goes through a buffer rather than unordered access, as copying is infrequent.
+-  desc.Flags = D3D12_RESOURCE_FLAG_NONE;
++  // Untiling goes through a buffer rather than unordered access, as copying is infrequent. Mip
++  // generation writes the generated levels as unordered access.
++  desc.Flags = IsMipGenerationTarget(key) ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
++                                          : D3D12_RESOURCE_FLAG_NONE;
+   const gpu::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
+   ID3D12Device* device = provider.GetDevice();
+   D3D12_RESOURCE_STATES resource_state = D3D12_RESOURCE_STATE_COPY_DEST;
+@@ -1525,7 +1541,7 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+   }
+ 
+   bool host_block_compressed = kHostFormats[static_cast<u32>(guest_format)].is_block_compressed &&
+-                               !IsDecompressionNeeded(guest_format, width, height);
++                               !IsDecompressionNeeded(texture_key);
+   u32 host_block_width = host_block_compressed ? block_width : 1;
+   u32 host_block_height = host_block_compressed ? block_height : 1;
+   u32 host_x_blocks_per_thread = UINT32_C(1) << load_shader_info.guest_x_blocks_per_thread_log2;
+@@ -1539,7 +1555,7 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+   D3D12_PLACED_SUBRESOURCE_FOOTPRINT
+   host_layer_layouts_mips[xenos::kTextureMaxMips];
+   UINT64 host_layer_sizes_mips[xenos::kTextureMaxMips];
+-  DXGI_FORMAT host_copy_format = GetDXGIResourceFormat(guest_format, width, height);
++  DXGI_FORMAT host_copy_format = GetDXGIResourceFormat(texture_key);
+   for (u32 loop_level = loop_level_first; loop_level <= loop_level_last; ++loop_level) {
+     bool is_base = loop_level == 0;
+     u32 level = (level_packed == 0) ? 0 : loop_level;
+@@ -1752,7 +1768,7 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+                                            D3D12_RESOURCE_STATE_COPY_SOURCE);
+   copy_buffer_state = D3D12_RESOURCE_STATE_COPY_SOURCE;
+   command_processor_.SubmitBarriers();
+-  u32 texture_level_count = texture_key.mip_max_level + 1;
++  u32 texture_level_count = GetHostMipLevels(texture_key);
+   D3D12_TEXTURE_COPY_LOCATION location_source, location_dest;
+   location_source.pResource = copy_buffer;
+   location_source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+@@ -1795,6 +1811,105 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+ 
+   command_processor_.ReleaseScratchGPUBuffer(copy_buffer, copy_buffer_state);
+ 
++  // The generated levels derive from the base, so they are rebuilt whenever the base reloads.
++  if (load_base && IsMipGenerationTarget(texture_key) && !GenerateMips(d3d12_texture)) {
++    return false;
++  }
++  return true;
++}
++
++bool D3D12TextureCache::IsMipGenerationTarget(TextureKey key) const {
++  if (key.mip_max_level != 0 || key.dimension != xenos::DataDimension::k2DOrStacked ||
++      key.scaled_resolve || key.signed_separate || !mip_generate_pipeline_ ||
++      !GetXenosSettings().generate_missing_mips.Get()) {
++    return false;
++  }
++  // Limitation: DXT1/3/5 only, the formats decompressed to RGBA8 with no signed view, so the box
++  // filter in unorm space is exact. Add 8888 and DXN/DXT5A when their signed views are handled.
++  const HostFormat& host_format = kHostFormats[static_cast<u32>(key.format)];
++  if (!host_format.is_block_compressed ||
++      host_format.dxgi_format_uncompressed != DXGI_FORMAT_R8G8B8A8_UNORM ||
++      host_format.dxgi_format_signed != DXGI_FORMAT_UNKNOWN) {
++    return false;
++  }
++  return std::max(key.GetWidth(), key.GetHeight()) >= 2;
++}
++
++u32 D3D12TextureCache::GetHostMipLevels(TextureKey key) const {
++  if (!IsMipGenerationTarget(key)) {
++    return key.mip_max_level + 1;
++  }
++  u32 size = std::max(key.GetWidth(), key.GetHeight());
++  u32 levels = 1;
++  while (size > 1) {
++    size >>= 1;
++    ++levels;
++  }
++  return levels;
++}
++
++bool D3D12TextureCache::GenerateMips(D3D12Texture& texture) {
++  TextureKey key = texture.GetKey();
++  u32 level_count = GetHostMipLevels(key);
++  u32 array_size = key.GetDepthOrArraySize();
++  // Each level needs a source SRV and a destination UAV. Without all of them the generated levels
++  // would hold uninitialized memory, so fail the load instead to retry it later.
++  u32 descriptor_count = (level_count - 1) * 2;
++  std::vector<gpu::d3d12::objects::DescriptorCPUGPUHandlePair> descriptors(descriptor_count);
++  if (!command_processor_.RequestOneUseSingleViewDescriptors(descriptor_count,
++                                                             descriptors.data())) {
++    return false;
++  }
++  ID3D12Device* device = command_processor_.GetD3D12Provider().GetDevice();
++  DeferredCommandList& command_list = command_processor_.GetDeferredCommandList();
++  ID3D12Resource* resource = texture.GetResource();
++  command_processor_.SetExternalPipeline(mip_generate_pipeline_.Get());
++  command_list.D3DSetComputeRootSignature(load_root_signature_.Get());
++  // The whole resource is in COPY_DEST after the load. Each step moves only the two levels it
++  // touches and returns them, so the tracked state stays COPY_DEST.
++  auto transition_level = [&](u32 level, D3D12_RESOURCE_STATES old_state,
++                              D3D12_RESOURCE_STATES new_state) {
++    for (u32 layer = 0; layer < array_size; ++layer) {
++      command_processor_.PushTransitionBarrier(resource, old_state, new_state,
++                                               level + layer * level_count);
++    }
++  };
++  for (u32 level = 1; level < level_count; ++level) {
++    u32 constants[4] = {
++        std::max(key.GetWidth() >> level, u32(1)),
++        std::max(key.GetHeight() >> level, u32(1)),
++        std::max(key.GetWidth() >> (level - 1), u32(1)),
++        std::max(key.GetHeight() >> (level - 1), u32(1)),
++    };
++    const auto& srv_descriptor = descriptors[(level - 1) * 2];
++    const auto& uav_descriptor = descriptors[(level - 1) * 2 + 1];
++    D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
++    srv_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
++    srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
++    srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
++    srv_desc.Texture2DArray.MostDetailedMip = level - 1;
++    srv_desc.Texture2DArray.MipLevels = 1;
++    srv_desc.Texture2DArray.ArraySize = array_size;
++    device->CreateShaderResourceView(resource, &srv_desc, srv_descriptor.first);
++    D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc = {};
++    uav_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
++    uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
++    uav_desc.Texture2DArray.MipSlice = level;
++    uav_desc.Texture2DArray.ArraySize = array_size;
++    device->CreateUnorderedAccessView(resource, nullptr, &uav_desc, uav_descriptor.first);
++    transition_level(level - 1, D3D12_RESOURCE_STATE_COPY_DEST,
++                     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
++    transition_level(level, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++    command_processor_.SubmitBarriers();
++    command_list.D3DSetComputeRoot32BitConstants(0, 4, constants, 0);
++    command_list.D3DSetComputeRootDescriptorTable(1, srv_descriptor.second);
++    command_list.D3DSetComputeRootDescriptorTable(2, uav_descriptor.second);
++    command_list.D3DDispatch((constants[0] + 7) / 8, (constants[1] + 7) / 8, array_size);
++    transition_level(level - 1, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
++                     D3D12_RESOURCE_STATE_COPY_DEST);
++    transition_level(level, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
++  }
++  command_processor_.SubmitBarriers();
+   return true;
+ }
+ 
+@@ -1933,7 +2048,7 @@ u32 D3D12TextureCache::FindOrCreateTextureDescriptor(D3D12Texture& texture,
+     return UINT32_MAX;
+   }
+ 
+-  u32 mip_levels = texture_key.mip_max_level + 1;
++  u32 mip_levels = GetHostMipLevels(texture_key);
+   ID3D12Resource* resource_for_view = texture.GetResource();
+   switch (dimension) {
+     case xenos::DataDimension::k3D:
+diff --git a/src/gpu/xenos/d3d12/texture_cache.h b/src/gpu/xenos/d3d12/texture_cache.h
+index cb35482..4099796 100644
+--- a/src/gpu/xenos/d3d12/texture_cache.h
++++ b/src/gpu/xenos/d3d12/texture_cache.h
+@@ -368,13 +368,28 @@ class D3D12TextureCache final : public TextureCache {
+ 
+   /** Direct3D on PC only creates block compressed textures with 4x4 aligned dimensions. */
+   bool IsDecompressionNeeded(xenos::TextureFormat format, u32 width, u32 height) const;
++  /**
++   * Whether the host generates mips for a texture the title stores without them
++   * (gpu.xenos.generate_missing_mips): unsigned 2D DXT, decompressed to RGBA8 for the generation.
++   */
++  bool IsMipGenerationTarget(TextureKey key) const;
++  bool IsDecompressionNeeded(TextureKey key) const {
++    return IsMipGenerationTarget(key) ||
++           IsDecompressionNeeded(key.format, key.GetWidth(), key.GetHeight());
++  }
++  /** Mip levels of the host resource, more than the guest has for a mip generation target. */
++  u32 GetHostMipLevels(TextureKey key) const;
++  /** Fills mips 1 and up of a mip generation target from mip 0, left in COPY_DEST. */
++  bool GenerateMips(D3D12Texture& texture);
+   DXGI_FORMAT GetDXGIResourceFormat(xenos::TextureFormat format, u32 width, u32 height) const {
+     const HostFormat& host_format = kHostFormats[static_cast<u32>(format)];
+     return IsDecompressionNeeded(format, width, height) ? host_format.dxgi_format_uncompressed
+                                                         : host_format.dxgi_format_resource;
+   }
+   DXGI_FORMAT GetDXGIResourceFormat(TextureKey key) const {
+-    return GetDXGIResourceFormat(key.format, key.GetWidth(), key.GetHeight());
++    return IsMipGenerationTarget(key)
++               ? kHostFormats[static_cast<u32>(key.format)].dxgi_format_uncompressed
++               : GetDXGIResourceFormat(key.format, key.GetWidth(), key.GetHeight());
+   }
+   DXGI_FORMAT GetDXGIUnormFormat(xenos::TextureFormat format, u32 width, u32 height) const {
+     const HostFormat& host_format = kHostFormats[static_cast<u32>(format)];
+@@ -382,7 +397,9 @@ class D3D12TextureCache final : public TextureCache {
+                                                         : host_format.dxgi_format_unsigned;
+   }
+   DXGI_FORMAT GetDXGIUnormFormat(TextureKey key) const {
+-    return GetDXGIUnormFormat(key.format, key.GetWidth(), key.GetHeight());
++    return IsMipGenerationTarget(key)
++               ? kHostFormats[static_cast<u32>(key.format)].dxgi_format_uncompressed
++               : GetDXGIUnormFormat(key.format, key.GetWidth(), key.GetHeight());
+   }
+ 
+   LoadShaderIndex GetLoadShaderIndex(TextureKey key) const;
+@@ -456,6 +473,8 @@ class D3D12TextureCache final : public TextureCache {
+   Microsoft::WRL::ComPtr<ID3D12RootSignature> load_root_signature_;
+   std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, kLoadShaderCount> load_pipelines_;
+   std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, kLoadShaderCount> load_pipelines_scaled_;
++  /** Box filter mip generation, bound with load_root_signature_. */
++  Microsoft::WRL::ComPtr<ID3D12PipelineState> mip_generate_pipeline_;
+ 
+   std::vector<SRVDescriptorCachePage> srv_descriptor_cache_;
+   u32 srv_descriptor_cache_allocated_;
+diff --git a/src/gpu/xenos/shaders/bytecode/d3d12_5_1/texture_mip_generate_cs.h b/src/gpu/xenos/shaders/bytecode/d3d12_5_1/texture_mip_generate_cs.h
+new file mode 100644
+index 0000000..3a68675
+--- /dev/null
++++ b/src/gpu/xenos/shaders/bytecode/d3d12_5_1/texture_mip_generate_cs.h
+@@ -0,0 +1,262 @@
++/**
++ * @file        gpu/xenos/shaders/bytecode/d3d12_5_1/texture_mip_generate_cs.h
++ *
++ * Generated by fxc from shaders/texture_mip_generate.cs.hlsl, see the command there.
++ */
++
++const BYTE kTextureMipGenerateCS[] =
++{
++     68,  88,  66,  67, 105,  30, 
++    204, 197, 238,  56, 153, 126, 
++     95,  57, 199,  21, 146,  63, 
++      9,   3,   1,   0,   0,   0, 
++    236,   5,   0,   0,   5,   0, 
++      0,   0,  52,   0,   0,   0, 
++      4,   2,   0,   0,  20,   2, 
++      0,   0,  36,   2,   0,   0, 
++     80,   5,   0,   0,  82,  68, 
++     69,  70, 200,   1,   0,   0, 
++      1,   0,   0,   0, 232,   0, 
++      0,   0,   3,   0,   0,   0, 
++     60,   0,   0,   0,   1,   5, 
++     83,  67,   0, 133,   0,   0, 
++    159,   1,   0,   0,  19,  19, 
++     68,  37,  60,   0,   0,   0, 
++     24,   0,   0,   0,  40,   0, 
++      0,   0,  40,   0,   0,   0, 
++     36,   0,   0,   0,  12,   0, 
++      0,   0,   0,   0,   0,   0, 
++    180,   0,   0,   0,   2,   0, 
++      0,   0,   5,   0,   0,   0, 
++      5,   0,   0,   0, 255, 255, 
++    255, 255,   0,   0,   0,   0, 
++      1,   0,   0,   0,  12,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0, 194,   0, 
++      0,   0,   4,   0,   0,   0, 
++      5,   0,   0,   0,   5,   0, 
++      0,   0, 255, 255, 255, 255, 
++      0,   0,   0,   0,   1,   0, 
++      0,   0,  12,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0, 206,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   1,   0,   0,   0, 
++      1,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++    120, 101,  95, 109, 105, 112, 
++     95, 115, 111, 117, 114,  99, 
++    101,   0, 120, 101,  95, 109, 
++    105, 112,  95, 100, 101, 115, 
++    116,   0,  88, 101,  77, 105, 
++    112,  71, 101, 110, 101, 114, 
++     97, 116, 101,  67, 111, 110, 
++    115, 116,  97, 110, 116, 115, 
++      0, 171, 171, 171, 206,   0, 
++      0,   0,   2,   0,   0,   0, 
++      0,   1,   0,   0,  16,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,  80,   1, 
++      0,   0,   0,   0,   0,   0, 
++      8,   0,   0,   0,   2,   0, 
++      0,   0, 104,   1,   0,   0, 
++      0,   0,   0,   0, 255, 255, 
++    255, 255,   0,   0,   0,   0, 
++    255, 255, 255, 255,   0,   0, 
++      0,   0, 140,   1,   0,   0, 
++      8,   0,   0,   0,   8,   0, 
++      0,   0,   2,   0,   0,   0, 
++    104,   1,   0,   0,   0,   0, 
++      0,   0, 255, 255, 255, 255, 
++      0,   0,   0,   0, 255, 255, 
++    255, 255,   0,   0,   0,   0, 
++    120, 101,  95, 109, 105, 112, 
++     95, 100, 101, 115, 116,  95, 
++    115, 105, 122, 101,   0, 117, 
++    105, 110, 116,  50,   0, 171, 
++      1,   0,  19,   0,   1,   0, 
++      2,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,  97,   1,   0,   0, 
++    120, 101,  95, 109, 105, 112, 
++     95, 115, 111, 117, 114,  99, 
++    101,  95, 115, 105, 122, 101, 
++      0,  77, 105,  99, 114, 111, 
++    115, 111, 102, 116,  32,  40, 
++     82,  41,  32,  72,  76,  83, 
++     76,  32,  83, 104,  97, 100, 
++    101, 114,  32,  67, 111, 109, 
++    112, 105, 108, 101, 114,  32, 
++     49,  48,  46,  49,   0, 171, 
++     73,  83,  71,  78,   8,   0, 
++      0,   0,   0,   0,   0,   0, 
++      8,   0,   0,   0,  79,  83, 
++     71,  78,   8,   0,   0,   0, 
++      0,   0,   0,   0,   8,   0, 
++      0,   0,  83,  72,  69,  88, 
++     36,   3,   0,   0,  81,   0, 
++      5,   0, 201,   0,   0,   0, 
++    106,   8,   0,   1,  89,   0, 
++      0,   7,  70, 142,  48,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      1,   0,   0,   0,   0,   0, 
++      0,   0,  88,  64,   0,   7, 
++     70, 126,  48,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,  85,  85, 
++      0,   0,   0,   0,   0,   0, 
++    156,  64,   0,   7,  70, 238, 
++     49,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,  85,  85,   0,   0, 
++      0,   0,   0,   0,  95,   0, 
++      0,   2, 114,   0,   2,   0, 
++    104,   0,   0,   2,   5,   0, 
++      0,   0, 155,   0,   0,   4, 
++      8,   0,   0,   0,   8,   0, 
++      0,   0,   1,   0,   0,   0, 
++     80,   0,   0,   8,  50,   0, 
++     16,   0,   0,   0,   0,   0, 
++     70,   0,   2,   0,  70, 128, 
++     48,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,  60,   0,   0,   7, 
++     18,   0,  16,   0,   0,   0, 
++      0,   0,  26,   0,  16,   0, 
++      0,   0,   0,   0,  10,   0, 
++     16,   0,   0,   0,   0,   0, 
++     31,   0,   4,   3,  10,   0, 
++     16,   0,   0,   0,   0,   0, 
++     62,   0,   0,   1,  21,   0, 
++      0,   1,  30,   0,   0,  12, 
++     50,   0,  16,   0,   0,   0, 
++      0,   0, 230, 138,  48,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      2,  64,   0,   0, 255, 255, 
++    255, 255, 255, 255, 255, 255, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,  41,   0,   0,   9, 
++    194,   0,  16,   0,   0,   0, 
++      0,   0,   6,   4,   2,   0, 
++      2,  64,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      1,   0,   0,   0,   1,   0, 
++      0,   0,  35,   0,   0,  14, 
++     50,   0,  16,   0,   1,   0, 
++      0,   0,  70,   0,   2,   0, 
++      2,  64,   0,   0,   2,   0, 
++      0,   0,   2,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   2,  64,   0,   0, 
++      1,   0,   0,   0,   1,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,  84,   0, 
++      0,   7,  50,   0,  16,   0, 
++      1,   0,   0,   0,  70,   0, 
++     16,   0,   0,   0,   0,   0, 
++     70,   0,  16,   0,   1,   0, 
++      0,   0,  84,   0,   0,   7, 
++     50,   0,  16,   0,   0,   0, 
++      0,   0,  70,   0,  16,   0, 
++      0,   0,   0,   0, 230,  10, 
++     16,   0,   0,   0,   0,   0, 
++     54,   0,   0,   4,  66,   0, 
++     16,   0,   0,   0,   0,   0, 
++     42,   0,   2,   0,  54,   0, 
++      0,   5, 130,   0,  16,   0, 
++      0,   0,   0,   0,   1,  64, 
++      0,   0,   0,   0,   0,   0, 
++     45,   0,   0,   8, 242,   0, 
++     16,   0,   2,   0,   0,   0, 
++     70,  14,  16,   0,   0,   0, 
++      0,   0,  70, 126,  32,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,  54,   0,   0,   5, 
++     18,   0,  16,   0,   3,   0, 
++      0,   0,  10,   0,  16,   0, 
++      1,   0,   0,   0,  54,   0, 
++      0,   5, 226,   0,  16,   0, 
++      3,   0,   0,   0,  86,  14, 
++     16,   0,   0,   0,   0,   0, 
++     45,   0,   0,   8, 242,   0, 
++     16,   0,   4,   0,   0,   0, 
++     70,  14,  16,   0,   3,   0, 
++      0,   0,  70, 126,  32,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   7, 
++    242,   0,  16,   0,   2,   0, 
++      0,   0,  70,  14,  16,   0, 
++      2,   0,   0,   0,  70,  14, 
++     16,   0,   4,   0,   0,   0, 
++     54,   0,   0,   5, 210,   0, 
++     16,   0,   1,   0,   0,   0, 
++      6,  14,  16,   0,   0,   0, 
++      0,   0,  45,   0,   0,   8, 
++    242,   0,  16,   0,   0,   0, 
++      0,   0,  70,  14,  16,   0, 
++      1,   0,   0,   0,  70, 126, 
++     32,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   7, 242,   0,  16,   0, 
++      0,   0,   0,   0,  70,  14, 
++     16,   0,   0,   0,   0,   0, 
++     70,  14,  16,   0,   2,   0, 
++      0,   0,  54,   0,   0,   5, 
++    210,   0,  16,   0,   1,   0, 
++      0,   0,   6,  14,  16,   0, 
++      3,   0,   0,   0,  45,   0, 
++      0,   8, 242,   0,  16,   0, 
++      1,   0,   0,   0,  70,  14, 
++     16,   0,   1,   0,   0,   0, 
++     70, 126,  32,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   7, 242,   0, 
++     16,   0,   0,   0,   0,   0, 
++     70,  14,  16,   0,   0,   0, 
++      0,   0,  70,  14,  16,   0, 
++      1,   0,   0,   0,  56,   0, 
++      0,  10, 242,   0,  16,   0, 
++      0,   0,   0,   0,  70,  14, 
++     16,   0,   0,   0,   0,   0, 
++      2,  64,   0,   0,   0,   0, 
++    128,  62,   0,   0, 128,  62, 
++      0,   0, 128,  62,   0,   0, 
++    128,  62, 164,   0,   0,   7, 
++    242, 224,  33,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++     70,  10,   2,   0,  70,  14, 
++     16,   0,   0,   0,   0,   0, 
++     62,   0,   0,   1,  83,  84, 
++     65,  84, 148,   0,   0,   0, 
++     26,   0,   0,   0,   5,   0, 
++      0,   0,   0,   0,   0,   0, 
++      1,   0,   0,   0,   4,   0, 
++      0,   0,   3,   0,   0,   0, 
++      4,   0,   0,   0,   2,   0, 
++      0,   0,   1,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      4,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   6,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      0,   0,   0,   0,   0,   0, 
++      1,   0,   0,   0
++};
+diff --git a/src/gpu/xenos/shaders/texture_mip_generate.cs.hlsl b/src/gpu/xenos/shaders/texture_mip_generate.cs.hlsl
+new file mode 100644
+index 0000000..ea96997
+--- /dev/null
++++ b/src/gpu/xenos/shaders/texture_mip_generate.cs.hlsl
+@@ -0,0 +1,31 @@
++// Generates one mip level of a texture the title stores without mips: each destination texel is
++// the box filtered average of the 2x2 source texels it covers, clamped at odd edges.
++// Bound with the texture load root signature: constants at b0, source SRV at t0, destination UAV
++// at u0. Compiled into bytecode/d3d12_5_1/texture_mip_generate_cs.h with:
++//   fxc /nologo /T cs_5_1 /E main /O3 /Vn kTextureMipGenerateCS
++//       /Fh bytecode/d3d12_5_1/texture_mip_generate_cs.h texture_mip_generate.cs.hlsl
++
++cbuffer XeMipGenerateConstants : register(b0) {
++  uint2 xe_mip_dest_size;
++  uint2 xe_mip_source_size;
++};
++
++Texture2DArray<float4> xe_mip_source : register(t0);
++RWTexture2DArray<float4> xe_mip_dest : register(u0);
++
++[numthreads(8, 8, 1)]
++void main(uint3 xe_thread_id : SV_DispatchThreadID) {
++  [branch] if (any(xe_thread_id.xy >= xe_mip_dest_size)) {
++    return;
++  }
++  uint2 source_max = xe_mip_source_size - 1u;
++  uint2 source = xe_thread_id.xy * 2u;
++  uint2 source_far = min(source + 1u, source_max);
++  source = min(source, source_max);
++  uint layer = xe_thread_id.z;
++  float4 sum = xe_mip_source.Load(int4(source.x, source.y, layer, 0)) +
++               xe_mip_source.Load(int4(source_far.x, source.y, layer, 0)) +
++               xe_mip_source.Load(int4(source.x, source_far.y, layer, 0)) +
++               xe_mip_source.Load(int4(source_far.x, source_far.y, layer, 0));
++  xe_mip_dest[xe_thread_id] = sum * 0.25;
++}
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index a07bc2c..6cd7285 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -102,6 +102,10 @@ class XenosSettings : public SettingOwner {
+   REX_SETTING(bool, direct_host_resolve, true,
+               "Resolve from host render targets to shared memory when possible");
+   REX_SETTING(bool, texture_3d_to_2d, true, "Sample 3D textures as 2D textures");
++  REX_SETTING(bool, generate_missing_mips, false,
++              "Generate mipmaps for DXT textures the title stores without them, decompressing "
++              "them to RGBA8, to reduce shimmering in the distance",
++              kRequiresRestart);
+ 
+  protected:
+   XenosSettings() : SettingOwner("gpu.xenos") {}
+-- 
+2.56.0.windows.2
+

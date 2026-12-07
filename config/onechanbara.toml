@@ -1,0 +1,26 @@
+# Onechanbara recomp settings. Command-line --scope.name=value overrides these.
+
+[title]
+game_root = "D:/Onechanbara"
+
+[gpu]
+# Internal render resolution, multiples of 1280x720: 2 = 2560x1440, 3 = 3840x2160. Restart to apply.
+# 3 = exact 2x2 supersampling on a 1080p screen, which also tames shimmer from the game's mip-less textures.
+resolution_scale_x = 3
+resolution_scale_y = 3
+# Anisotropic texture filtering: -1 game's choice, 0 off, 1..5 = 1x, 2x, 4x, 8x, 16x.
+anisotropic_override = 5
+# Guest vblank rate in Hz, 0 = the game's video mode (60). See 120 fps notes before changing.
+vblank_rate = 0
+
+[gpu.xenos]
+# Patched SDK: generate mipmaps for DXT textures the game ships without them (less shimmer).
+generate_missing_mips = true
+
+[hid]
+# XInput reads the pad regardless of window focus (SDL dropped it after alt-tab). SDL stays as fallback.
+drivers = "xinput,sdl3"
+
+[kernel]
+# Report every content license bit, so the installed DLC counts as owned.
+license_mask = 4294967295

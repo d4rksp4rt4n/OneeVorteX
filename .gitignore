@@ -1,0 +1,8 @@
+# Generated from the game binary: never commit or share
+generated/
+out/
+codegen.log
+codegen.out
+*.log
+run*.out
+run*.err
