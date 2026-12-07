@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <iterator>
 
 #include <rex/logging/log_category.h>
 #include <rex/ppc/midasm.h>
@@ -75,6 +76,101 @@ REX_MIDASM_BRANCH(MapRayNanGuard, (PPCContext& c)) {
   return false;
 }
 REX_MIDASM_AT(MapRayNanGuard, 0x822B7550, before, 0x822B780C, ctx);
+
+// Proportional text. The font (font.bin) is a full-width Japanese font: Latin letters sit centered
+// in 32-texel cells and every character advances a whole cell, so "title" reads "t i t l e". Draw
+// each glyph from its ink's left edge and advance by its ink width plus kTextGap instead.
+// Digits keep one width so counters don't jitter. Characters outside the table (kana, kanji,
+// symbols) keep the cell. Ink columns measured from font.bin's alpha at > 48/255.
+namespace {
+struct Ink {
+  u8 left, right;  // ink columns [left, right) of the 32-texel cell; right == 0: keep the cell
+};
+constexpr Ink kInk[] = {  // characters 33..255
+    {14, 19}, {1, 12}, {3, 27}, {7, 23}, {0, 0}, {5, 28}, {12, 22}, {20, 29}, {2, 11}, {6, 24}, {4, 28}, {4, 9},
+    {4, 30}, {6, 11}, {3, 31}, {7, 25}, {7, 25}, {7, 25}, {7, 25}, {7, 25}, {7, 25}, {7, 25}, {7, 25}, {7, 25},
+    {7, 25}, {14, 18}, {14, 18}, {4, 27}, {3, 27}, {4, 27}, {7, 26}, {3, 29}, {6, 25}, {8, 24}, {7, 25}, {9, 27},
+    {11, 26}, {10, 24}, {7, 26}, {8, 25}, {14, 17}, {8, 22}, {10, 27}, {9, 24}, {5, 28}, {7, 25}, {7, 28}, {10, 26},
+    {7, 28}, {9, 25}, {8, 24}, {7, 24}, {8, 25}, {6, 25}, {2, 30}, {7, 25}, {7, 24}, {7, 24}, {21, 31}, {6, 26},
+    {2, 11}, {10, 23}, {1, 31}, {0, 0}, {8, 23}, {9, 24}, {10, 24}, {9, 24}, {9, 24}, {11, 21}, {8, 23}, {10, 24},
+    {13, 17}, {9, 17}, {12, 24}, {15, 18}, {5, 27}, {9, 23}, {8, 24}, {9, 23}, {9, 24}, {14, 22}, {9, 22}, {9, 19},
+    {9, 22}, {8, 22}, {3, 27}, {9, 22}, {7, 22}, {8, 21}, {19, 26}, {16, 18}, {5, 12}, {0, 0}, {0, 0}, {0, 0},
+    {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0},
+    {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0},
+    {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0},
+    {0, 0}, {0, 0}, {0, 0}, {0, 0}, {2, 30}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {4, 28}, {0, 0}, {0, 0},
+    {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0},
+    {0, 0}, {0, 0}, {0, 0}, {7, 27}, {0, 0}, {7, 27}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {8, 26}, {10, 25},
+    {9, 24}, {10, 25}, {9, 24}, {0, 0}, {0, 0}, {12, 22}, {12, 20}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {6, 26},
+    {0, 0}, {0, 0}, {0, 0}, {0, 0}, {8, 25}, {0, 0}, {7, 24}, {7, 24}, {0, 0}, {0, 0}, {0, 0}, {8, 23},
+    {0, 0}, {8, 23}, {0, 0}, {7, 24}, {0, 0}, {0, 0}, {8, 23}, {8, 23}, {8, 23}, {8, 23}, {8, 23}, {0, 0},
+    {0, 0}, {10, 21}, {11, 20}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {9, 25}, {0, 0}, {8, 25}, {0, 0}, {0, 0},
+    {9, 23}, {0, 0}, {9, 23}, {9, 23}, {0, 0}, {0, 0}, {0, 0},
+};
+static_assert(std::size(kInk) == 256 - 33);
+constexpr double kTextGap = 5;     // texels between glyphs
+constexpr double kTextSpace = 10;  // space advance in texels (the game uses half a cell, 16)
+
+const Ink* InkOf(u32 ch) {
+  if (ch < 33 || ch > 255 || kInk[ch - 33].right == 0) return nullptr;
+  return &kInk[ch - 33];
+}
+bool IsSpace(u32 ch) { return ch == 0x20 || ch == 0x3000; }
+u32 CharAt(const void* p) {  // guest strings are big-endian UTF-16
+  auto b = static_cast<const u8*>(p);
+  return u32(b[0]) << 8 | b[1];
+}
+// Change of a fixed advance (32 texels for a glyph, 16 for a space) to the proportional one.
+double AdvanceDelta(u32 ch) {
+  if (IsSpace(ch)) return kTextSpace - 16;
+  if (const Ink* ink = InkOf(ch)) return ink->right - ink->left + kTextGap - 32;
+  return 0;
+}
+void AddF32(PPCRegister& f, double d) { f.f64 = f32(f.f64 + d); }
+// Many screens pass a negative spacing that tightened the full-width cells; on top of proportional
+// widths it overlaps letters and swallows spaces, so drop it for the characters resized here.
+double UndoTightening(u32 ch, double spacing) {
+  return (IsSpace(ch) || InkOf(ch)) ? -std::min(spacing, 0.0) : 0;
+}
+}  // namespace
+
+// sub_823F0E10, the per-character drawer most UI text goes through (pen f31, texel scale f22,
+// spacing f28). Loop top: move the pen back by the glyph's left bearing before it is drawn.
+REX_MIDASM_HOOK(TextInkStart, (PPCContext& c, void* r30)) {
+  if (const Ink* ink = InkOf(CharAt(r30))) AddF32(c.f31, -c.f22.f64 * ink->left);
+}
+REX_MIDASM_AT(TextInkStart, 0x823F0F18, before, ctx, r30);
+
+// After the fixed advance (32 * f22 + f28): undo the bearing shift and swap in the ink width.
+REX_MIDASM_HOOK(TextInkAdvance, (PPCContext& c, void* r30)) {
+  const u32 ch = CharAt(r30);
+  AddF32(c.f31, UndoTightening(ch, c.f28.f64));
+  if (const Ink* ink = InkOf(ch))
+    AddF32(c.f31, c.f22.f64 * (ink->right + kTextGap - 32));
+  else if (IsSpace(ch))
+    AddF32(c.f31, c.f22.f64 * kTextSpace - c.f21.f64 * 32);  // f21: the space's half scale
+}
+REX_MIDASM_AT(TextInkAdvance, 0x823F0FCC, before, ctx, r30);
+
+// sub_823F0D60 measures for sub_823F0E10's alignment (char r3, per-character advance f8, scale
+// f10, spacing f3): keep centered and right-aligned text where it was.
+REX_MIDASM_HOOK(TextInkMeasure, (PPCContext& c, void* r3)) {
+  const u32 ch = CharAt(r3);
+  AddF32(c.f8, c.f10.f64 * AdvanceDelta(ch) + UndoTightening(ch, c.f3.f64));
+}
+REX_MIDASM_AT(TextInkMeasure, 0x823F0DD4, before, ctx, r3);
+
+// Story dialog typewriter (sub_82221D80) draws one character at a time through sub_823F0E10 and
+// advances its own pen f30 by a fixed f23 (a cell) or f26 (a space) per character (r11); both of
+// its loops join here after the advance.
+REX_MIDASM_HOOK(DialogInkAdvance, (PPCContext& c, u32 r11)) {
+  if (IsSpace(r11))
+    AddF32(c.f30, c.f26.f64 * AdvanceDelta(r11) / 16);
+  else
+    AddF32(c.f30, c.f23.f64 * AdvanceDelta(r11) / 32);
+}
+REX_MIDASM_AT(DialogInkAdvance, 0x8222207C, before, ctx, r11);
+REX_MIDASM_AT(DialogInkAdvance, 0x82222188, before, ctx, r11);
 
 // The game's SetWaitableTimer wrapper (sub_82656528) re-arms timers with a no-op APC
 // (sub_82237BB0 is a bare blr) and waits on them non-alertably, so the APC never runs. The console
