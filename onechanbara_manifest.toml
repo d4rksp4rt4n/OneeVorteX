@@ -13,3 +13,18 @@ includes = []
 # CRT setjmp/longjmp (jmp_buf: r1 @144, lr @308). libjpeg error_exit longjmps at boot.
 setjmp_address = 0x826435A0
 longjmp_address = 0x82643280
+
+# Console-exact vector math. Fast host math (exact 1/x and 1/sqrt instead of the hardware
+# estimates the game refines with Newton-Raphson, different multiply-add and dot product rounding)
+# turned near-degenerate camera geometry (camera pushed into a wall) into NaN world matrices:
+# characters vanished, and NaN positions crashed the ground-map lookups.
+[vector_math]
+vmaddfp = "exact"
+vnmsubfp = "exact"
+vmsum3fp128 = "exact"
+vmsum4fp128 = "exact"
+vrefp = "exact"
+vrsqrtefp = "exact"
+vexptefp = "exact"
+fres = "exact"
+frsqrte = "exact"
