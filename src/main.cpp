@@ -1,12 +1,57 @@
 // onechanbara - ReXGlue Recompiled Project
 
+#include <array>
+#include <utility>
+
 #include <rex/app/title_app.h>
+#include <rex/settings_registry.h>
 
 #include "generated/default/onechanbara_init.h"
+#include "launcher.h"
 
 class OnechanbaraApp : public rex::app::TitleApp {
  public:
   OnechanbaraApp() : TitleApp("onechanbara", kPPCImageConfig) {}
+
+  bool skip_launcher = false;
+
+ protected:
+  // Defaults for a fresh folder with no config file; onechanbara.toml overrides each one.
+  rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
+    static constexpr std::pair<const char*, const char*> kDefaults[] = {
+        {"gpu.resolution_scale_x", "2"},
+        {"gpu.resolution_scale_y", "2"},
+        {"gpu.anisotropic_override", "5"},             // 16x
+        {"gpu.xenos.generate_missing_mips", "true"},   // the game ships textures without mips
+        {"hid.drivers", "xinput,sdl3"},                // XInput keeps the pad after alt-tab
+        {"kernel.license_mask", "4294967295"},         // installed DLC counts as owned
+    };
+    for (const auto& [name, value] : kDefaults)
+      if (auto r = settings.SetText(rex::SettingLayer::kTitle, name, value); !r) return r;
+    return {};
+  }
+
+  std::span<const rex::CLIAction> GetActions() const override { return kActions; }
+
+  rex::Result<void> OnAction(const rex::CLIActionHit& hit) override {
+    if (hit.action.name == "play") skip_launcher = true;
+    return {};
+  }
+
+ private:
+  static constexpr std::array<rex::CLIAction, 1> kActions = {
+      REX_CLI_ACTION(play, "Skips the launcher and starts the game.")};
 };
 
-REX_TITLE_APP(OnechanbaraApp)
+int OnechanbaraMain(OnechanbaraApp& app, const rex::CLIArgList& args) {
+  if (app.Init(args) && !rex::app::IsShutdownRequested()) {
+    if (app.skip_launcher || onechanbara::RunLauncher(app)) {
+      if (app.LaunchTitle()) app.Run();
+    } else if (!rex::app::IsShutdownRequested()) {
+      rex::app::RequestShutdown(0);
+    }
+  }
+  return app.Shutdown();
+}
+
+REX_TITLE_APP_MAIN(OnechanbaraApp, OnechanbaraMain)

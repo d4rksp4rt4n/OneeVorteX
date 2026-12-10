@@ -16,7 +16,7 @@ endif ()
 rexglue_project(onechanbara OUTPUT_DIR generated/default)
 
 # Host sources. src/main.cpp stays on the executable.
-set(ONECHANBARA_HOST_SOURCES src/onechanbara_hooks.cpp)
+set(ONECHANBARA_HOST_SOURCES src/onechanbara_hooks.cpp src/launcher.cpp)
 
 # OBJECT and never STATIC, an archive drops the REX_EXPORT symbols.
 add_library(onechanbara_common OBJECT ${ONECHANBARA_HOST_SOURCES})
@@ -30,3 +30,6 @@ endif ()
 
 rexglue_setup_target(onechanbara)
 target_link_libraries(onechanbara PRIVATE onechanbara_common)
+if (WIN32)
+  target_link_libraries(onechanbara PRIVATE bcrypt)  # launcher: SHA-1 of default.xex
+endif ()
