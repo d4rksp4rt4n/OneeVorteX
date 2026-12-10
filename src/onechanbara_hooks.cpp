@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <iterator>
 
 #include <rex/logging/log_category.h>
@@ -171,6 +172,63 @@ REX_MIDASM_HOOK(DialogInkAdvance, (PPCContext& c, u32 r11)) {
 }
 REX_MIDASM_AT(DialogInkAdvance, 0x8222207C, before, ctx, r11);
 REX_MIDASM_AT(DialogInkAdvance, 0x82222188, before, ctx, r11);
+
+// Boot storage prompt: the title flow (sub_823C8758, mode 6, state 4) shows "Please select a
+// storage device" and waits for A, then sets a "prompt shown" flag (byte r28) that makes later
+// passes go straight on to the device selector. Set the flag before the check, so the first pass
+// skips the prompt too. There is one storage device on PC, so the prompt has nothing to choose.
+REX_MIDASM_HOOK(SkipStoragePrompt, (PPCRegister& r11, void* r28)) {
+  *static_cast<u8*>(r28) = 1;
+  r11.u64 = 1;
+}
+REX_MIDASM_AT(SkipStoragePrompt, 0x823C8A7C, before, r11, r28);
+
+// DLC check (sub_82297208, behind "Checking downloadable content" in the costume model view and the
+// boot load) scans every content package, one async step per frame, about 2.4 s, then frees the
+// scan (sub_82362130) so the next check scans again: the console's content could change between
+// checks. Installed content doesn't change while the game runs here, so keep the scan; the scanner
+// (sub_82362938) then answers later checks from it at once. A sign-out still frees it.
+REX_MIDASM_BRANCH(KeepDlcScan, (PPCContext&)) { return true; }
+REX_MIDASM_AT(KeepDlcScan, 0x82297958, before, 0x8229795C, ctx);
+
+namespace {
+// Guest memory from any register that holds a guest address and its host translation.
+const u8* GuestBase(const void* host, u32 guest) { return static_cast<const u8*>(host) - guest; }
+u32 LoadGuest32(const u8* base, u32 addr) {
+  const u8* p = base + addr;
+  return u32(p[0]) << 24 | u32(p[1]) << 16 | u32(p[2]) << 8 | p[3];
+}
+constexpr u32 kDlcScanner = 0x87EC0DA0;  // sub_82362938's state: +0 step, +48 kept scan
+}  // namespace
+
+// With the scan kept, the costume screen's "Checking downloadable content" box (sub_8236BAF0)
+// opens and closes the next frame. Don't open it when the answer is already there.
+REX_MIDASM_BRANCH(SkipInstantDlcBox, (PPCContext& c, void* r29)) {
+  const u8* base = GuestBase(r29, c.r29.u32);
+  return LoadGuest32(base, kDlcScanner) == 0 && LoadGuest32(base, kDlcScanner + 48) != 0;
+}
+REX_MIDASM_AT(SkipInstantDlcBox, 0x8236BCC4, before, 0x8236BCC8, ctx, r29);
+
+// The save flow's message box (sub_823C9DB0: message r4, "box shown" flag r11 = byte 1412 of the
+// screen r31, box at r31 + 64) opens on the first message and stays up between messages. With the
+// storage prompt skipped the boot showed it empty while the device was picked and the save loaded.
+// Never open it for the skipped prompt (message 32), and close it at once when it has no message,
+// as the box's own close animation ends (state 2, alpha 0, closed); clearing the flag lets a later
+// message, such as a load error, open it again.
+REX_MIDASM_HOOK(TidySaveBox, (PPCContext& c, void* r31)) {
+  if (c.r4.s32 == 32) c.r4.s64 = 0;
+  if (c.r4.s32 > 0 || c.r11.u32 != 1) return;
+  u8* screen = static_cast<u8*>(r31);
+  u8* box = screen + 64;
+  std::memset(box, 0, 4);  // state
+  box[3] = 2;
+  std::memset(box + 44, 0, 4);  // alpha 0.0f
+  box[1344] = 0;                // close requested
+  box[1345] = 1;                // closed
+  screen[1412] = 0;
+  c.r11.u64 = 0;
+}
+REX_MIDASM_AT(TidySaveBox, 0x823C9DDC, before, ctx, r31);
 
 // The game's SetWaitableTimer wrapper (sub_82656528) re-arms timers with a no-op APC
 // (sub_82237BB0 is a bare blr) and waits on them non-alertably, so the APC never runs. The console
