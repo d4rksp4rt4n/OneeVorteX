@@ -24,6 +24,9 @@ class OnechanbaraApp : public rex::app::TitleApp {
         {"gpu.resolution_scale_y", "2"},
         {"gpu.anisotropic_override", "5"},             // 16x
         {"gpu.xenos.generate_missing_mips", "true"},   // the game ships textures without mips
+        // Draws whose pipeline is still compiling are skipped; with an empty shader cache that
+        // left geometry missing for the rest of a mission. Compile in place instead.
+        {"gpu.xenos.async_shader_compilation", "false"},
         {"hid.drivers", "xinput,sdl3"},                // XInput keeps the pad after alt-tab
         {"kernel.license_mask", "4294967295"},         // installed DLC counts as owned
     };
