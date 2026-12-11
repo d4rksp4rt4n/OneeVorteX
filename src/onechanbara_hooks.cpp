@@ -6,7 +6,9 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <vector>
 
+#include <rex/app/app.h>
 #include <rex/logging/log_category.h>
 #include <rex/ppc/midasm.h>
 
@@ -248,3 +250,398 @@ REX_MIDASM_AT(TimerDropNopApc, 0x8265654C, before, r5);
 // after skipping a movie. If the player is already gone, skip the redundant Stop and go to state 9.
 REX_MIDASM_BRANCH(MovieStopNullGuard, (u32 player)) { return player == 0; }
 REX_MIDASM_AT(MovieStopNullGuard, 0x8262FEB0, before, 0x8262FEB4, r3);
+
+// QUIT on the mode select menu (sub_82377628 input, sub_82377C38 update, sub_82378048 draw; the
+// screen object is r31). The menu has eight rows, STORY to OPTIONS, each a 512x64 cell of the word
+// textures 11 (silver) and 12 (orange, selected), drawn at y = 80 + 72 * row in 720p space; the
+// textures have no room for a ninth word, so QUIT is cut letter by letter from QUEST and VIEW
+// (outline and glow included) into a free area of texture 10, when the menu archive loads. The game
+// still sees eight rows: with QUIT selected its cursor stays on OPTIONS and the hooks draw row 8.
+// A on QUIT shows the game's own "Are you sure you want to quit?" box; Yes closes the game the way
+// closing the window does. If the letters or the free area aren't where expected (another
+// language's archive), the menu stays as it was.
+namespace quit_menu {
+constexpr u32 kState = 8, kTexHolder = 12, kTarget = 1080, kCursor = 1084, kItems = 1088;
+constexpr u32 kSlotStride = 824;  // texture slot i of the holder: holder + (i + 3) * 824
+constexpr u32 kPopup = 0x87ED4750;
+constexpr u32 kSoundMove = 0x810008, kSoundOk = 0x810002;
+constexpr u32 kMsgQuit = 7;  // "Are you sure you want to quit? Any unsaved progress will be lost."
+constexpr int kTex = 512, kCellH = 64, kCellW = 197, kCellX = 310, kSilverY = 97, kOrangeY = 166;
+constexpr float kRowY = 80 + 72 * 8;
+// QUIT's cell on the row: rows span x 384..896 (the 512-px texture row), cut in 8-px slash pieces;
+// the cell starts on a piece edge, 2.5 px right of centre.
+constexpr int kGridX = 160;
+constexpr double kRowX = 384 + kGridX;
+constexpr u32 kPieces = 42480;
+
+std::atomic<bool> ready;  // set on the texture loader's thread
+bool selected, pending, drawing;
+
+u8* Base(void* host, u32 guest) { return static_cast<u8*>(host) - guest; }
+u32 Load32(const u8* base, u32 a) { return LoadGuest32(base, a); }
+void Store32(u8* base, u32 a, u32 v) {
+  u8* p = base + a;
+  p[0] = u8(v >> 24), p[1] = u8(v >> 16), p[2] = u8(v >> 8), p[3] = u8(v);
+}
+float LoadF32(const u8* base, u32 a) {
+  const u32 v = Load32(base, a);
+  float f;
+  std::memcpy(&f, &v, 4);
+  return f;
+}
+void StoreF32(u8* base, u32 a, float f) {
+  u32 v;
+  std::memcpy(&v, &f, 4);
+  Store32(base, a, v);
+}
+
+// Calls a recompiled function from a hook, with stack room the caller's frame doesn't use.
+void Call(PPCContext& c, u8* base, void (*fn)(PPCContext&, u8*)) {
+  c.r1.u64 -= 0x200;
+  fn(c, base);
+  c.r1.u64 += 0x200;
+}
+
+// A 512x512 32-bit TGA from the archive; pixels B, G, R, A.
+struct Tga {
+  u8* px = nullptr;
+  bool top_down = false;
+  u8* At(int x, int y) const { return px + ((top_down ? y : kTex - 1 - y) * kTex + x) * 4; }
+};
+bool OpenTga(u8* p, u32 size, Tga& t) {
+  if (size < 18u + kTex * kTex * 4 || p[2] != 2 || p[16] != 32) return false;
+  if ((p[12] | p[13] << 8) != kTex || (p[14] | p[15] << 8) != kTex) return false;
+  t.px = p + 18 + p[0];
+  t.top_down = p[17] & 0x20;
+  return true;
+}
+
+// One letter of a word row: its pixels (label mask over the row's 64-px cell), its columns and the
+// columns of its solid fill, which set the spacing.
+struct Letter {
+  int cell_y, x0, x1, fill0, fill1, dy;
+  std::vector<u8> mask;  // (x1 - x0) * kCellH
+};
+
+// Splits a word row into letters: seeds on each letter's solid fill, grown over its outline and
+// glow (breadth first, so neighbours split where their glows meet). Returns false unless the row
+// has `count` letters.
+bool SplitWord(const Tga& t, int cell_y, int count, std::vector<Letter>& out) {
+  std::vector<int> label(kTex * kCellH, 0);
+  std::vector<bool> fill_col(kTex, false);
+  for (int y = 0; y < kCellH; ++y)
+    for (int x = 0; x < kTex; ++x) {
+      const u8* p = t.At(x, cell_y + y);
+      if (p[3] > 250 && (p[0] + p[1] + p[2]) > 180) fill_col[x] = true;
+    }
+  std::vector<std::pair<int, int>> runs;
+  for (int x = 0; x < kTex;) {
+    if (!fill_col[x]) { ++x; continue; }
+    const int s = x;
+    while (x < kTex && fill_col[x]) ++x;
+    if (x - s > 4) runs.emplace_back(s, x);
+  }
+  if (static_cast<int>(runs.size()) != count) return false;
+  std::vector<int> queue;
+  for (int i = 0; i < count; ++i)
+    for (int y = 0; y < kCellH; ++y)
+      for (int x = runs[i].first; x < runs[i].second; ++x) {
+        const u8* p = t.At(x, cell_y + y);
+        if (p[3] > 250 && (p[0] + p[1] + p[2]) > 180) {
+          label[y * kTex + x] = i + 1;
+          queue.push_back(y * kTex + x);
+        }
+      }
+  for (size_t q = 0; q < queue.size(); ++q) {
+    const int at = queue[q], x = at % kTex, y = at / kTex;
+    const int next[4][2] = {{x + 1, y}, {x - 1, y}, {x, y + 1}, {x, y - 1}};
+    for (const auto& n : next) {
+      if (n[0] < 0 || n[0] >= kTex || n[1] < 0 || n[1] >= kCellH) continue;
+      const int to = n[1] * kTex + n[0];
+      if (label[to] || t.At(n[0], cell_y + n[1])[3] == 0) continue;
+      label[to] = label[at];
+      queue.push_back(to);
+    }
+  }
+  out.clear();
+  for (int i = 0; i < count; ++i) {
+    Letter l{cell_y, kTex, 0, runs[i].first, runs[i].second, 0, {}};
+    for (int at = 0; at < kTex * kCellH; ++at)
+      if (label[at] == i + 1) l.x0 = std::min(l.x0, at % kTex), l.x1 = std::max(l.x1, at % kTex + 1);
+    l.mask.assign((l.x1 - l.x0) * kCellH, 0);
+    for (int y = 0; y < kCellH; ++y)
+      for (int x = l.x0; x < l.x1; ++x) l.mask[y * (l.x1 - l.x0) + x - l.x0] = label[y * kTex + x] == i + 1;
+    out.push_back(std::move(l));
+  }
+  return true;
+}
+
+// Builds QUIT (Q, U, T from QUEST, I from VIEW) in a cell of texture 10 from one word texture.
+void Paint(const Tga& words, const Tga& dest, int dest_y, const std::vector<const Letter*>& letters,
+           const std::vector<int>& pos) {
+  for (size_t k = 0; k < letters.size(); ++k) {
+    const Letter& l = *letters[k];
+    const int w = l.x1 - l.x0;
+    for (int y = 0; y < kCellH; ++y)
+      for (int x = 0; x < w; ++x) {
+        const int ty = y + l.dy;
+        if (!l.mask[y * w + x] || ty < 0 || ty >= kCellH) continue;
+        const u8* s = words.At(l.x0 + x, l.cell_y + y);
+        u8* d = dest.At(kCellX + pos[k] + x, dest_y + ty);
+        const float sa = s[3] / 255.f, da = d[3] / 255.f, oa = sa + da * (1 - sa);
+        if (oa <= 0) continue;
+        for (int ch = 0; ch < 3; ++ch) d[ch] = u8(std::lround((s[ch] * sa + d[ch] * da * (1 - sa)) / oa));
+        d[3] = u8(std::lround(oa * 255));
+      }
+  }
+}
+
+bool BuildArt(u8* tex10, u32 size10, u8* tex11, u32 size11, u8* tex12, u32 size12) {
+  Tga splash, silver, orange;
+  if (!OpenTga(tex10, size10, splash) || !OpenTga(tex11, size11, silver) || !OpenTga(tex12, size12, orange))
+    return false;
+  std::vector<Letter> quest, view;
+  if (!SplitWord(silver, 256, 5, quest) || !SplitWord(silver, 384, 4, view)) return false;
+  view[1].dy = -1;  // VIEW's row sits 1 px lower in its cell than QUEST's
+  const std::vector<const Letter*> quit = {&quest[0], &quest[1], &view[1], &quest[4]};
+  std::vector<int> pos;
+  int right = 0, width = 0;
+  for (const Letter* l : quit) {
+    const int p = pos.empty() ? 0 : right + 8 - (l->fill0 - l->x0);
+    pos.push_back(p);
+    right = p + l->fill1 - l->x0;
+    width = std::max(width, p + l->x1 - l->x0);
+  }
+  if (width > kCellW - 2) return false;
+  for (int& p : pos) p += (kCellW - width) / 2;
+  for (const int y0 : {kSilverY, kOrangeY}) {  // the cells and a 2 px border must be empty
+    for (int y = y0 - 2; y < y0 + kCellH + 2; ++y)
+      for (int x = kCellX - 2; x < kCellX + kCellW + 2; ++x)
+        if (splash.At(x, y)[3] != 0) return false;
+  }
+  Paint(silver, splash, kSilverY, quit, pos);
+  Paint(orange, splash, kOrangeY, quit, pos);
+  return true;
+}
+}  // namespace quit_menu
+
+namespace quit_menu {
+// Archive entry k at archive + BE32(archive + 8k), size at + 4. Add the QUIT letters as texture
+// 10 is created; other archives fail BuildArt's checks.
+void BuildFromArchive(u8* base, u32 archive) {
+  for (u32 k = 0; k <= 12; ++k)
+    if (Load32(base, archive + 8 * k) == 0xFFFFFFFF) return;  // fewer than 13 entries
+  auto data = [&](u32 k) { return base + archive + Load32(base, archive + 8 * k); };
+  auto size = [&](u32 k) { return Load32(base, archive + 8 * k + 4); };
+  const bool ok = BuildArt(data(10), size(10), data(11), size(11), data(12), size(12));
+  ready = ok;
+  if (!ok) REXLOG_WARN("Mode select: QUIT entry left out (menu art not as expected)");
+}
+}  // namespace quit_menu
+
+// The menu archive's entries become textures in sub_822D1B28 (r31 entry, r30 -> archive), or on a
+// worker thread, sub_8236C690 (r31 entry, r29 archive).
+REX_MIDASM_HOOK(QuitBuildArt, (PPCContext& c, void* r30)) {
+  if (c.r31.u32 != 10) return;
+  u8* base = quit_menu::Base(r30, c.r30.u32);
+  quit_menu::BuildFromArchive(base, LoadGuest32(base, c.r30.u32));
+}
+REX_MIDASM_AT(QuitBuildArt, 0x822D1C4C, before, ctx, r30);
+REX_MIDASM_HOOK(QuitBuildArtAsync, (PPCContext& c, void* r29)) {
+  if (c.r31.u32 == 10) quit_menu::BuildFromArchive(quit_menu::Base(r29, c.r29.u32), c.r29.u32);
+}
+REX_MIDASM_AT(QuitBuildArtAsync, 0x8236C6FC, before, ctx, r29);
+
+namespace quit_menu {
+// The selection's slash effect (screen + 42480: +0 texture slot, +4 pieces, +8 count) cuts the
+// row's silver word into 8x8 pieces of texture 11 (piece +64..+76: UV rect, set by sub_82376710
+// from the row). For QUIT, cut the silver QUIT cell of texture 10 instead.
+u32 saved_pieces_tex;  // nonzero while the effect is on texture 10
+
+void RestorePieces(u8* base, u32 screen) {
+  if (!saved_pieces_tex) return;
+  Store32(base, screen + kPieces, saved_pieces_tex);
+  saved_pieces_tex = 0;
+}
+
+void QuitPieces(u8* base, u32 screen) {
+  const u32 slot = screen + kPieces, holder = Load32(base, screen + kTexHolder);
+  if (!saved_pieces_tex) saved_pieces_tex = Load32(base, slot);
+  Store32(base, slot, holder + (10 + 3) * kSlotStride);
+  const u32 pieces = Load32(base, slot + 4), count = Load32(base, slot + 8);
+  for (u32 i = 0; i < count && i < 4096; ++i) {
+    const u32 p = pieces + 80 * i;
+    const int x = int(std::lround(LoadF32(base, p + 64) * kTex));  // across the 512-px row
+    const int y = int(std::lround(LoadF32(base, p + 68) * kTex)) - 8 * kCellH;
+    float u0 = float(kCellX + x - kGridX), u1 = u0 + 8, v0 = float(kSilverY + y), v1 = v0 + 8;
+    if (x + 8 <= kGridX || x >= kGridX + kCellW || y < 0 || y >= kCellH) {  // an empty texel
+      u0 = u1 = kCellX + kCellW + 1.5f;
+      v0 = v1 = kSilverY + 8.5f;
+    }
+    StoreF32(base, p + 64, u0 / kTex);
+    StoreF32(base, p + 68, v0 / kTex);
+    StoreF32(base, p + 72, u1 / kTex);
+    StoreF32(base, p + 76, v1 / kTex);
+  }
+}
+
+// The selection animation for `row` (the blood splash and slash, sub_82376710) restarts on the
+// cursor's item.
+void Highlight(PPCContext& c, u8* base, u32 screen, u32 row) {
+  Store32(base, screen + kItems + 16 * 7 + 8, 0);
+  c.r3.u64 = screen;
+  c.r4.u64 = row;
+  Call(c, base, sub_82376710);
+  if (row == 8) QuitPieces(base, screen);
+  else RestorePieces(base, screen);
+}
+void Sound(PPCContext& c, u8* base, u32 id) {
+  c.r3.u64 = id;
+  Call(c, base, sub_82624D18);
+}
+}  // namespace quit_menu
+
+// Entering the menu (state 0) starts on the game's own cursor.
+REX_MIDASM_HOOK(QuitReset, (PPCContext& c, void* r31)) {
+  using namespace quit_menu;
+  RestorePieces(Base(r31, c.r31.u32), c.r31.u32);
+  selected = pending = false;
+}
+REX_MIDASM_AT(QuitReset, 0x823776B4, before, ctx, r31);
+
+// Up/Down (r10 repeat bits: 1 up, 2 down). QUIT follows OPTIONS and wraps to STORY.
+REX_MIDASM_BRANCH(QuitNavigate, (PPCContext& c, void* r31)) {
+  using namespace quit_menu;
+  if (!ready) return false;
+  const bool up = c.r10.u32 & 1, down = c.r10.u32 & 2;
+  u8* base = Base(r31, c.r31.u32);
+  const u32 screen = c.r31.u32;
+  if (selected) {
+    if (!up && !down) return false;
+    selected = false;
+    Sound(c, base, kSoundMove);
+    if (up) {
+      Highlight(c, base, screen, 7);  // back to OPTIONS
+    } else {
+      RestorePieces(base, screen);
+      Store32(base, screen + kTarget, 0);  // on to STORY, the game's update animates it
+    }
+    return true;
+  }
+  const u32 target = Load32(base, screen + kTarget);
+  if (!(up ? target == 0 : down && target == 7)) return false;
+  Sound(c, base, kSoundMove);
+  const u32 from = Load32(base, screen + kCursor);
+  if (from != 7) {  // as sub_82377C38 does on a cursor change
+    const u32 old_item = screen + kItems + 16 * from, item = screen + kItems + 16 * 7;
+    if (base[old_item + 4] == 1) base[old_item + 4] = 0, Store32(base, old_item + 8, 0);
+    if (base[item + 4] == 0) base[item + 4] = 1;
+  }
+  Store32(base, screen + kTarget, 7);
+  Store32(base, screen + kCursor, 7);
+  selected = true;
+  Highlight(c, base, screen, 8);
+  return true;
+}
+REX_MIDASM_AT(QuitNavigate, 0x823778BC, before, 0x823779F0, ctx, r31);
+
+// A on QUIT: the quit box, in state 6 like B's "Return to the title screen" box.
+REX_MIDASM_BRANCH(QuitConfirm, (PPCContext& c, void* r31)) {
+  using namespace quit_menu;
+  if (!ready || !selected || !(c.r30.u32 & 0x1000)) return false;
+  u8* base = Base(r31, c.r31.u32);
+  Sound(c, base, kSoundOk);
+  Store32(base, c.r31.u32 + kState, 6);
+  c.r3.u64 = kMsgQuit;
+  Call(c, base, sub_823F0118);
+  c.r4.u64 = c.r3.u64;
+  c.r3.u64 = kPopup;
+  c.f1.f64 = LoadF32(base, 0x82008FAC);
+  c.f2.f64 = LoadF32(base, 0x82000BB0);
+  c.f3.f64 = LoadF32(base, 0x82004458);
+  c.f4.f64 = LoadF32(base, 0x82000BBC);
+  Call(c, base, sub_823801A8);
+  pending = true;
+  return true;
+}
+REX_MIDASM_AT(QuitConfirm, 0x82377708, before, 0x823779F0, ctx, r31);
+
+// The box closed (r28 box, +8 answer, 1 = Yes): quit, or back to the menu (state 2).
+REX_MIDASM_BRANCH(QuitAnswer, (PPCContext& c, void* r28)) {
+  using namespace quit_menu;
+  if (!pending) return false;
+  pending = false;
+  if (Load32(Base(r28, c.r28.u32), c.r28.u32 + 8) == 1) rex::app::RequestShutdown(0);
+  return true;
+}
+REX_MIDASM_AT(QuitAnswer, 0x82377EC8, before, 0x82377F14, ctx, r28);
+
+// Selected QUIT: the game's selected-row drawing (sub_82376300, item r3: +0 row) as row 8, so the
+// splash and the orange word land below OPTIONS; QuitOrangeWord swaps in QUIT's cell.
+REX_MIDASM_BRANCH(QuitDrawSelected, (PPCContext& c, void* r3)) {
+  using namespace quit_menu;
+  if (!ready || !selected) return false;
+  u8* base = Base(r3, c.r3.u32);
+  const u32 item = c.r3.u32, row = Load32(base, item);
+  Store32(base, item, 8);
+  drawing = true;
+  Call(c, base, sub_82376300);
+  drawing = false;
+  Store32(base, item, row);
+  return true;
+}
+REX_MIDASM_AT(QuitDrawSelected, 0x82378088, before, 0x8237808C, ctx, r3);
+
+// sub_82191370: f4..f7 texture pixel rect, texture at 124 of the caller's frame (r26 the holder).
+REX_MIDASM_HOOK(QuitOrangeWord, (PPCContext& c, void* r26)) {
+  using namespace quit_menu;
+  if (!drawing) return;
+  u8* base = Base(r26, c.r26.u32);
+  const u32 orange = c.r26.u32 + (12 + 3) * kSlotStride, splash = c.r26.u32 + (10 + 3) * kSlotStride;
+  for (const u32 frame : {c.r1.u32, c.r1.u32 + static_cast<u32>(rex::ppc::kRedZone)}) {
+    if (Load32(base, frame + 124) != orange) continue;
+    Store32(base, frame + 124, splash);
+    c.f1.f64 += kRowX + kCellW / 2.0 - 640;  // centred on the silver cell
+    c.f4.f64 = kCellX;
+    c.f5.f64 = kOrangeY;
+    c.f6.f64 = kCellX + kCellW;
+    c.f7.f64 = kOrangeY + kCellH;
+    return;
+  }
+}
+REX_MIDASM_AT(QuitOrangeWord, 0x823766C0, before, ctx, r26);
+
+// The row loop skips the cursor's row (drawn as selected); with QUIT selected, OPTIONS is a row.
+REX_MIDASM_HOOK(QuitRowSkip, (PPCRegister& r11)) {
+  if (quit_menu::ready && quit_menu::selected) r11.s64 = -1;
+}
+REX_MIDASM_AT(QuitRowSkip, 0x82378114, before, r11);
+
+// QUIT as a plain row after the loop (sub_82191E58: f1..f4 screen rect, f5..f8 colour, f9 depth,
+// r7 UV rect, r8 texture).
+REX_MIDASM_HOOK(QuitDrawRow, (PPCContext& c, void* r31)) {
+  using namespace quit_menu;
+  if (!ready || selected) return;
+  u8* base = Base(r31, c.r31.u32);
+  const u32 holder = Load32(base, c.r31.u32 + kTexHolder);
+  c.r1.u64 -= 0x200;
+  const u32 uv = c.r1.u32 + 0x100;  // above the callee's frame
+  StoreF32(base, uv, float(kCellX) / kTex);
+  StoreF32(base, uv + 4, float(kSilverY) / kTex);
+  StoreF32(base, uv + 8, float(kCellX + kCellW) / kTex);
+  StoreF32(base, uv + 12, float(kSilverY + kCellH) / kTex);
+  c.r3.u64 = holder + (10 + 3) * kSlotStride;  // the slot's texture, as the row loop does
+  c.r4.u64 = 0;
+  sub_82617908(c, base);
+  c.r8.u64 = c.r3.u64;
+  c.r7.u64 = uv;
+  c.f1.f64 = kRowX;
+  c.f2.f64 = kRowY;
+  c.f3.f64 = kRowX + kCellW;
+  c.f4.f64 = kRowY + kCellH;
+  c.f5.f64 = c.f6.f64 = c.f7.f64 = c.f8.f64 = 1.0;
+  c.f9.f64 = 0.0;
+  sub_82191E58(c, base);
+  c.r1.u64 += 0x200;
+}
+REX_MIDASM_AT(QuitDrawRow, 0x8237823C, before, ctx, r31);
