@@ -290,6 +290,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     vsync_ = Text("gpu.vsync") == "true";
     fullscreen_ = Text("ui.fullscreen") == "true";
     spacing_ = Text("onechanbara.proportional_text") != "false";
+    keyboard_ = Text("hid.mnk_mode") == "true";
   }
 
   std::optional<bool> choice;  // true: play, false: quit
@@ -426,6 +427,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     ImGui::SameLine();
     ImGui::Checkbox("Fullscreen", &fullscreen_);
     ImGui::Checkbox("Proportional text spacing", &spacing_);
+    ImGui::Checkbox("Keyboard as controller", &keyboard_);
   }
 
   static void DrawJob(Job& job) {
@@ -514,7 +516,8 @@ class LauncherDialog final : public rex::ui::DialogBase {
         !Set("gpu.xenos.generate_missing_mips", mips_ ? "true" : "false") ||
         !Set("gpu.vsync", vsync_ ? "true" : "false") ||
         !Set("ui.fullscreen", fullscreen_ ? "true" : "false") ||
-        !Set("onechanbara.proportional_text", spacing_ ? "true" : "false") || !SaveConfig())
+        !Set("onechanbara.proportional_text", spacing_ ? "true" : "false") ||
+        !Set("hid.mnk_mode", keyboard_ ? "true" : "false") || !SaveConfig())
       return;
     if (!settings_.GetRestartPending().empty()) {
       rex::app::RequestRestart({"--play"});
@@ -532,7 +535,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
   std::vector<Package> packages_;
   Job game_job_, dlc_job_;
   int scale_ = 2, aniso_ = 5;
-  bool mips_ = true, vsync_ = true, fullscreen_ = true, spacing_ = true;
+  bool mips_ = true, vsync_ = true, fullscreen_ = true, spacing_ = true, keyboard_ = false;
   std::string error_;
   float s_ = 1;
 };

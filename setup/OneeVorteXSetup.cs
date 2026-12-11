@@ -91,7 +91,7 @@ class Setup : Form
     readonly Label tools = new Label(), source = new Label(), sdk = new Label(), game = new Label(), build = new Label();
     readonly RadioButton[] scale = { new RadioButton(), new RadioButton(), new RadioButton() };
     readonly ComboBox filter = new ComboBox();
-    readonly Toggle mips = new Toggle(), vsync = new Toggle(), fullscreen = new Toggle(), spacing = new Toggle();
+    readonly Toggle mips = new Toggle(), vsync = new Toggle(), fullscreen = new Toggle(), spacing = new Toggle(), keyboard = new Toggle();
     readonly TextBox dlcBox = new TextBox();
     readonly ListBox dlcList = new ListBox();
     readonly Button installDlc = new Button();
@@ -116,7 +116,7 @@ class Setup : Form
         FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(720, 860);
+        ClientSize = new Size(720, 887);
 
         var header = new Panel { Location = Point.Empty, Size = new Size(720, HeaderHeight) };
         header.Paint += (s, e) => PaintHeader(e.Graphics, header.ClientRectangle);
@@ -169,6 +169,7 @@ class Setup : Form
         y += 32;
         mips.Text = "Generate missing mipmaps"; Place(mips, 18, y, 330); y += 27;
         spacing.Text = "Proportional text spacing"; Place(spacing, 18, y, 330); y += 27;
+        keyboard.Text = "Keyboard as controller"; Place(keyboard, 18, y, 330); y += 27;
         vsync.Text = "VSync"; Place(vsync, 18, y, 330); y += 27;
         fullscreen.Text = "Fullscreen"; Place(fullscreen, 18, y, 330); y += 27;
         int bottom = y;
@@ -669,6 +670,7 @@ class Setup : Form
         vsync.Checked = Get(lines, "gpu", "vsync") != "false";
         fullscreen.Checked = Get(lines, "ui", "fullscreen") != "false";
         spacing.Checked = Get(lines, "onechanbara", "proportional_text") != "false";
+        keyboard.Checked = Get(lines, "hid", "mnk_mode") == "true";
     }
     // Writes the options; returns an error message or null.
     string SaveOptions()
@@ -687,6 +689,7 @@ class Setup : Form
             Set(lines, "gpu.xenos", "generate_missing_mips", mips.Checked ? "true" : "false");
             Set(lines, "ui", "fullscreen", fullscreen.Checked ? "true" : "false");
             Set(lines, "onechanbara", "proportional_text", spacing.Checked ? "true" : "false");
+            Set(lines, "hid", "mnk_mode", keyboard.Checked ? "true" : "false");
             Set(lines, "title", "game_root", "'" + root.Replace('\\', '/') + "'");
             File.WriteAllLines(ConfigFile, lines, new UTF8Encoding(false));
             return null;
