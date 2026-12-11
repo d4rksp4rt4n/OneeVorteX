@@ -12,40 +12,93 @@ and is git-ignored (`generated/`); never commit or share it, or anything from th
 
 ## Requirements
 
-- Windows, Visual Studio 2026 (any edition, or Build Tools) with *Desktop development with C++*
-  and *C++ Clang Compiler for Windows* (Clang 20 or newer), Git. The scripts find it with vswhere.
-- The extracted disc (`default.xex` and `Media\`), one folder above this repository by default.
+- Windows 10 or 11, 64-bit, with about 20 GB free.
+- Your own disc of the game as an image (`.iso`), or its files already extracted (`default.xex` and `Media\`).
+- Optional: your DLC packages.
+- Visual Studio 2026 (any edition, or Build Tools) with *Desktop development with C++* and
+  *C++ Clang Compiler for Windows*, and Git. The setup can install these for you.
 
-## Setup (easiest)
+## Setup
 
-`setup\OneeVorteXSetup.exe` builds everything on your PC, from your own disc:
+The setup (`OneeVorteXSetup.exe`) builds the port on your PC from your own disc. The game itself is
+never downloaded or shared: everything that comes from the disc stays on your machine.
 
-1. Put `OneeVorteXSetup.exe` in an empty folder with about 20 GB free (or run it from `setup\` in
-   this repository).
-2. **Install tools** adds Git and Visual Studio Build Tools 2026 with the C++ tools and Clang (with
-   winget; Windows asks to allow it). Skip it if they're there already.
-3. Choose your disc image (`.iso`) and press **Set up and build**. It downloads this source, builds the
-   patched ReXGlue SDK, extracts and checks the game files, builds the game and saves the options.
-   The first run takes a while; later runs only rebuild what changed.
-4. **DLC** (optional): choose the folder with your DLC packages; the setup lists this game's packages
-   and **Install DLC** extracts them for the game. If the *Single Pack* bundle is there, only it is
-   installed (it holds every pack; both would list each item twice).
-5. **Play**. The options (render resolution, texture filtering, mipmaps, proportional text spacing,
-   VSync, fullscreen) are saved when you press Play or finish the setup.
+### 1. Get the setup
 
-The setup holds no game code, so it can be shared; build it with `setup\build.bat` (it uses the C#
-compiler that comes with Windows, no .NET SDK needed).
+- Download `OneeVorteXSetup.exe` from the Releases page, **or**
+- build it from this repository: run `setup\build.bat`. It uses the C# compiler that comes with
+  Windows, so no .NET SDK or Visual Studio is needed for this step.
 
-## Build
+### 2. Pick a folder
 
-From an x64 Developer PowerShell:
+Put `OneeVorteXSetup.exe` in an empty folder (for example `D:\OneeVorteX`) and run it. Everything goes
+in that folder:
+
+```
+D:\OneeVorteX\
+  OneeVorteXSetup.exe
+  OneeVorteX\          this source; the game is built in out\build\win-amd64\RelWithDebInfo\
+  tools\rexglue-src\   the ReXGlue SDK
+  default.xex, Media\  the game files, extracted from your disc
+```
+
+If you run it from `setup\` in a clone of this repository, it uses that clone and puts the tools and
+game files next to it instead.
+
+### 3. Install the build tools
+
+If *Build tools* doesn't show a green check, press **Install tools**. It installs Git and Visual Studio
+Build Tools 2026 with the C++ tools and Clang through winget; Windows asks you to allow it, and it
+takes a while. If you already have Visual Studio 2026, it only adds the missing components.
+
+### 4. Set up and build
+
+Under *Game*, choose your disc image (`.iso`) with **Browse...**, then press **Set up and build**. It:
+
+1. downloads this source (or updates it),
+2. builds the patched ReXGlue SDK (first time only),
+3. extracts the game files from the image and checks that `default.xex` is the expected version,
+4. builds the game,
+5. saves the options.
+
+The first run takes a long time (the SDK and the game are large builds); the log at the bottom shows each step. If the game files
+are already in the folder (`default.xex` and `Media\`), you don't need the image.
+
+### 5. DLC (optional)
+
+Under *DLC*, choose the folder with your DLC packages. The setup lists the packages of this game and
+**Install DLC** extracts them where the game finds them. The *Single Pack* bundle contains every pack,
+so when it's there the individual packs are skipped (installing both lists each item twice).
+
+### 6. Options and Play
+
+| Option | |
+|---|---|
+| Render | Internal resolution: 720p (original), 1440p or 2160p. With fullscreen the picture is scaled to your screen, so 1440p also looks sharper on a 1080p monitor. |
+| Texture filtering | Anisotropic filtering, or the game's own. |
+| Generate missing mipmaps | Removes the shimmer on distant textures the game ships without mipmaps. |
+| Proportional text spacing | Spaces letters by their width; off keeps the console's even spacing. |
+| VSync, Fullscreen | |
+
+Press **Play**. The options are saved to `onechanbara.toml` next to the game when you press Play or
+finish the setup. **Game launcher** opens the game's own launcher with the same options.
+
+### Updating
+
+Close the game and press **Set up and build** again: it pulls the latest source and rebuilds only what
+changed.
+
+## Build by hand
+
+From PowerShell, in this repository:
 
 ```powershell
 .\build-sdk.ps1                 # first time: clones ReXGlue v0.13.1 into ..\tools\rexglue-src, applies patches\, builds it
 .\build.ps1 relwithdebinfo      # generates the C++ from ..\default.xex and builds out\build\win-amd64\RelWithDebInfo
 ```
 
-Then copy `config\onechanbara.toml` next to `onechanbara.exe` and set `game_root` to your disc folder.
+The scripts find Visual Studio with vswhere. Then copy `config\onechanbara.toml` next to
+`onechanbara.exe` and set `game_root` to your game folder.
 
 ## What the port changes
 
@@ -57,7 +110,7 @@ Then copy `config\onechanbara.toml` next to `onechanbara.exe` and set `game_root
 - `config\onechanbara.toml`: 3x internal resolution, 16x anisotropic filtering, mip generation,
   XInput first, every content license.
 
-## DLC
+## DLC by hand
 
 ReXGlue lists only folders as content. Extract a package with
 `rexglue vfs dump <package> <folder named like the package>` into
