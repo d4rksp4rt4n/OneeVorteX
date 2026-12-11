@@ -9,7 +9,7 @@ if (-not (Test-Path $src)) {
   git -C $src am (Get-ChildItem "$PSScriptRoot\patches\*.patch" | Sort-Object Name | ForEach-Object FullName)
   if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
-& 'C:\Program Files\Microsoft Visual Studio\18\Community\Common7\Tools\Launch-VsDevShell.ps1' -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
+. "$PSScriptRoot\vsdevshell.ps1"
 Set-Location $src
 cmake --preset win-amd64
 if ($LASTEXITCODE) { exit $LASTEXITCODE }

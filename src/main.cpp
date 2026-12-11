@@ -8,6 +8,7 @@
 
 #include "generated/default/onechanbara_init.h"
 #include "launcher.h"
+#include "port_settings.h"
 
 class OnechanbaraApp : public rex::app::TitleApp {
  public:
@@ -26,6 +27,7 @@ class OnechanbaraApp : public rex::app::TitleApp {
         {"hid.drivers", "xinput,sdl3"},                // XInput keeps the pad after alt-tab
         {"kernel.license_mask", "4294967295"},         // installed DLC counts as owned
     };
+    if (auto r = onechanbara::RegisterSettings(settings); !r) return r;
     for (const auto& [name, value] : kDefaults)
       if (auto r = settings.SetText(rex::SettingLayer::kTitle, name, value); !r) return r;
     return {};

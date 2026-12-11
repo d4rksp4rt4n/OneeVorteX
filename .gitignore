@@ -6,3 +6,6 @@ codegen.out
 *.log
 run*.out
 run*.err
+
+# Setup launcher build output (shared on the Releases page)
+setup/*.exe

@@ -289,6 +289,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     mips_ = Text("gpu.xenos.generate_missing_mips") == "true";
     vsync_ = Text("gpu.vsync") == "true";
     fullscreen_ = Text("ui.fullscreen") == "true";
+    spacing_ = Text("onechanbara.proportional_text") != "false";
   }
 
   std::optional<bool> choice;  // true: play, false: quit
@@ -424,6 +425,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     ImGui::Checkbox("VSync", &vsync_);
     ImGui::SameLine();
     ImGui::Checkbox("Fullscreen", &fullscreen_);
+    ImGui::Checkbox("Proportional text spacing", &spacing_);
   }
 
   static void DrawJob(Job& job) {
@@ -511,7 +513,8 @@ class LauncherDialog final : public rex::ui::DialogBase {
         !Set("gpu.anisotropic_override", std::to_string(aniso_)) ||
         !Set("gpu.xenos.generate_missing_mips", mips_ ? "true" : "false") ||
         !Set("gpu.vsync", vsync_ ? "true" : "false") ||
-        !Set("ui.fullscreen", fullscreen_ ? "true" : "false") || !SaveConfig())
+        !Set("ui.fullscreen", fullscreen_ ? "true" : "false") ||
+        !Set("onechanbara.proportional_text", spacing_ ? "true" : "false") || !SaveConfig())
       return;
     if (!settings_.GetRestartPending().empty()) {
       rex::app::RequestRestart({"--play"});
@@ -529,7 +532,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
   std::vector<Package> packages_;
   Job game_job_, dlc_job_;
   int scale_ = 2, aniso_ = 5;
-  bool mips_ = true, vsync_ = true, fullscreen_ = true;
+  bool mips_ = true, vsync_ = true, fullscreen_ = true, spacing_ = true;
   std::string error_;
   float s_ = 1;
 };

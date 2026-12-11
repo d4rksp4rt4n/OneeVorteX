@@ -12,9 +12,29 @@ and is git-ignored (`generated/`); never commit or share it, or anything from th
 
 ## Requirements
 
-- Windows, Visual Studio 2026 with *Desktop development with C++* and *C++ Clang Compiler for
-  Windows* (Clang 20 or newer), Git.
+- Windows, Visual Studio 2026 (any edition, or Build Tools) with *Desktop development with C++*
+  and *C++ Clang Compiler for Windows* (Clang 20 or newer), Git. The scripts find it with vswhere.
 - The extracted disc (`default.xex` and `Media\`), one folder above this repository by default.
+
+## Setup (easiest)
+
+`setup\OneeVorteXSetup.exe` builds everything on your PC, from your own disc:
+
+1. Put `OneeVorteXSetup.exe` in an empty folder with about 20 GB free (or run it from `setup\` in
+   this repository).
+2. **Install tools** adds Git and Visual Studio Build Tools 2026 with the C++ tools and Clang (with
+   winget; Windows asks to allow it). Skip it if they're there already.
+3. Choose your disc image (`.iso`) and press **Set up and build**. It downloads this source, builds the
+   patched ReXGlue SDK, extracts and checks the game files, builds the game and saves the options.
+   The first run takes a while; later runs only rebuild what changed.
+4. **DLC** (optional): choose the folder with your DLC packages; the setup lists this game's packages
+   and **Install DLC** extracts them for the game. If the *Single Pack* bundle is there, only it is
+   installed (it holds every pack; both would list each item twice).
+5. **Play**. The options (render resolution, texture filtering, mipmaps, proportional text spacing,
+   VSync, fullscreen) are saved when you press Play or finish the setup.
+
+The setup holds no game code, so it can be shared; build it with `setup\build.bat` (it uses the C#
+compiler that comes with Windows, no .NET SDK needed).
 
 ## Build
 
@@ -43,6 +63,10 @@ ReXGlue lists only folders as content. Extract a package with
 `rexglue vfs dump <package> <folder named like the package>` into
 `<exe folder>\user\0000000000000000\445007EA\00000002\`. Install either the *Single Pack* bundle or
 the individual packs, not both: the bundle contains them all and both give duplicate entries.
+
+## Credits
+
+- Setup banner: [SteamGridDB hero 86526](https://www.steamgriddb.com/hero/86526).
 
 ## Legal / Licensing
 

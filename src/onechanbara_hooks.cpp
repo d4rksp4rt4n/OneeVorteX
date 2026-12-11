@@ -13,6 +13,7 @@
 #include <rex/ppc/midasm.h>
 
 #include "generated/default/onechanbara_funcs.h"
+#include "port_settings.h"
 
 // Frame pacing: the frame tick (sub_82627B00, run by the game's tick thread) re-arms a one-shot
 // timer for 1/60 s *after* each tick and then releases the main loop's frame semaphore. So every
@@ -139,13 +140,31 @@ double UndoTightening(u32 ch, double spacing) {
 
 // sub_823F0E10, the per-character drawer most UI text goes through (pen f31, texel scale f22,
 // spacing f28). Loop top: move the pen back by the glyph's left bearing before it is drawn.
+namespace onechanbara {
+PortSettings& Settings() {
+  static PortSettings settings;
+  return settings;
+}
+namespace {
+std::atomic<bool> proportional_text{true};  // per glyph, so a plain load
+}  // namespace
+rex::Result<void> RegisterSettings(rex::SettingsRegistry& registry) {
+  if (auto r = registry.Register(Settings()); !r) return r;
+  static auto bound = Settings().proportional_text.Bind([](const bool& on) { proportional_text = on; });
+  return {};
+}
+}  // namespace onechanbara
+
+// onechanbara.proportional_text off: the console's even spacing.
 REX_MIDASM_HOOK(TextInkStart, (PPCContext& c, void* r30)) {
+  if (!onechanbara::proportional_text) return;
   if (const Ink* ink = InkOf(CharAt(r30))) AddF32(c.f31, -c.f22.f64 * ink->left);
 }
 REX_MIDASM_AT(TextInkStart, 0x823F0F18, before, ctx, r30);
 
 // After the fixed advance (32 * f22 + f28): undo the bearing shift and swap in the ink width.
 REX_MIDASM_HOOK(TextInkAdvance, (PPCContext& c, void* r30)) {
+  if (!onechanbara::proportional_text) return;
   const u32 ch = CharAt(r30);
   AddF32(c.f31, UndoTightening(ch, c.f28.f64));
   if (const Ink* ink = InkOf(ch))
@@ -158,6 +177,7 @@ REX_MIDASM_AT(TextInkAdvance, 0x823F0FCC, before, ctx, r30);
 // sub_823F0D60 measures for sub_823F0E10's alignment (char r3, per-character advance f8, scale
 // f10, spacing f3): keep centered and right-aligned text where it was.
 REX_MIDASM_HOOK(TextInkMeasure, (PPCContext& c, void* r3)) {
+  if (!onechanbara::proportional_text) return;
   const u32 ch = CharAt(r3);
   AddF32(c.f8, c.f10.f64 * AdvanceDelta(ch) + UndoTightening(ch, c.f3.f64));
 }
@@ -167,6 +187,7 @@ REX_MIDASM_AT(TextInkMeasure, 0x823F0DD4, before, ctx, r3);
 // advances its own pen f30 by a fixed f23 (a cell) or f26 (a space) per character (r11); both of
 // its loops join here after the advance.
 REX_MIDASM_HOOK(DialogInkAdvance, (PPCContext& c, u32 r11)) {
+  if (!onechanbara::proportional_text) return;
   if (IsSpace(r11))
     AddF32(c.f30, c.f26.f64 * AdvanceDelta(r11) / 16);
   else
