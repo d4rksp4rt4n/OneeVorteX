@@ -78,10 +78,37 @@ so when it's there the individual packs are skipped (installing both lists each 
 | Texture filtering | Anisotropic filtering, or the game's own. |
 | Generate missing mipmaps | Removes the shimmer on distant textures the game ships without mipmaps. |
 | Proportional text spacing | Spaces letters by their width; off keeps the console's even spacing. |
+| Keyboard as controller | Play with the keyboard (see *Keyboard controls*). |
 | VSync, Fullscreen | |
 
 Press **Play**. The options are saved to `onechanbara.toml` next to the game when you press Play or
 finish the setup. **Game launcher** opens the game's own launcher with the same options.
+
+### Keyboard controls
+
+With *Keyboard as controller* on, the keyboard acts as an Xbox 360 controller:
+
+| Controller | Keys |
+|---|---|
+| Left stick (move) | W A S D |
+| Right stick (camera) | Arrow keys |
+| A | Space or `;` |
+| B | Backspace or `'` |
+| X | L |
+| Y | P |
+| LB / RB | 1 / 3 |
+| LT / RT | Q or I / E or O |
+| Start | Enter or X |
+| Back | Tab or Z |
+| D-pad | Shift + arrow keys |
+| Left / right stick click | F / K |
+
+To change a key, add a `keybind_*` line under `[hid]` in `onechanbara.toml`, for example
+`keybind_x = "J"`; several keys are separated by commas (`keybind_a = "Space,J"`). The names are
+`keybind_a`, `_b`, `_x`, `_y`, `_left_shoulder`, `_right_shoulder`, `_left_trigger`, `_right_trigger`,
+`_start`, `_back`, `_dpad_up`/`_down`/`_left`/`_right`, `_lstick_up`/`_down`/`_left`/`_right`,
+`_rstick_up`/`_down`/`_left`/`_right`, `_lstick_press` and `_rstick_press`. `mnk_mouse = true` makes the
+mouse move the camera.
 
 ### Updating
 
