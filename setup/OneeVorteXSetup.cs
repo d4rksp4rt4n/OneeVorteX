@@ -16,10 +16,15 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyTitle("OneeVorteX setup")]
+[assembly: System.Reflection.AssemblyTitle("OneeVorteX Setup")]
+[assembly: System.Reflection.AssemblyDescription("Builds the OneeVorteX PC port from your own game disc")]
 [assembly: System.Reflection.AssemblyProduct("OneeVorteX")]
+[assembly: System.Reflection.AssemblyCompany("OneeVorteX project")]
+[assembly: System.Reflection.AssemblyCopyright("MIT License, github.com/d4rksp4rt4n/OneeVorteX")]
 [assembly: System.Reflection.AssemblyVersion(Setup.Version + ".0.0")]
 [assembly: System.Reflection.AssemblyFileVersion(Setup.Version + ".0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion(Setup.Version)]
+
 
 // A CheckBox drawn as a switch (rounded track, knob right and accent red when on). Keyboard, focus and
 // accessibility stay the CheckBox's own.
@@ -64,7 +69,7 @@ class Toggle : CheckBox
 
 class Setup : Form
 {
-    public const string Version = "1.0";
+    public const string Version = "1.1";
     const string RepoUrl = "https://github.com/d4rksp4rt4n/OneeVorteX.git";
     // SHA-1 of the supported default.xex after its header (the header differs between dumps).
     const string XexImageSha1 = "CB2CED07372D5F55745F4666B7D5F073B2A948ED";
@@ -96,7 +101,7 @@ class Setup : Form
     readonly ListBox dlcList = new ListBox();
     readonly Button installDlc = new Button();
     const int HeaderHeight = 176;
-    static readonly Image Banner = LoadImage("banner.png"), Logo = LoadImage("logo.png");
+    static readonly Image Banner = LoadImage("banner.jpg"), Logo = LoadImage("logo.png");
     readonly Button installTools = new Button(), runSetup = new Button(), play = new Button(), browseRoot = new Button();
     readonly LinkLabel gameLauncher = new LinkLabel();
     volatile bool busy;
