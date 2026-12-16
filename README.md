@@ -144,6 +144,9 @@ ReXGlue lists only folders as content. Extract a package with
 `<exe folder>\user\0000000000000000\445007EA\00000002\`. Install either the *Single Pack* bundle or
 the individual packs, not both: the bundle contains them all and both give duplicate entries.
 
+## Compatibility / Gameplay Testing
+The game was successfully played from start to finish in single-player mode using OneeVorteX. No crashes or gameplay issues were encountered during the playthrough.
+
 ## Credits
 
 - Setup banner: [SteamGridDB hero 86526](https://www.steamgriddb.com/hero/86526).
