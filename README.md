@@ -10,6 +10,33 @@ This repository holds only the port's own code. It contains no game code or data
 own copy of the game. The C++ that ReXGlue generates from `default.xex` is a translation of the game
 and is git-ignored (`generated/`); never commit or share it, or anything from the disc or the DLC.
 
+## Features & Improvements
+
+OneeVorteX enhances the original Xbox 360 release with graphical improvements,
+performance optimizations, and PC-specific quality-of-life features.
+
+### Visual Improvements
+- **Missing mipmap generation:** Automatically generates missing mipmaps
+  for DXT textures, reducing shimmering and visual noise on distant surfaces.
+- **Higher rendering resolutions:** Supports 1440p and 2160p internal
+  resolutions, beyond the original 720p output.
+- **Anisotropic filtering:** Supports up to 16x texture filtering for
+  improved texture clarity, especially at oblique viewing angles.
+- **Proportional text spacing:** Improves the appearance and readability
+  of Latin text by spacing characters according to their actual widths.
+
+### Performance Improvements
+- **Consistent 60 FPS:** Improved frame pacing eliminates accumulated
+  timer delays, maintaining the game's intended 60 FPS update rate.
+
+### Quality of Life
+- **No storage selection prompt:** Skips the original Xbox 360 storage-device
+  selection screen, which is unnecessary on PC.
+- **Optimized DLC checks:** Avoids unnecessary repeated DLC scans and
+  skips the checking popup when the results are already available.
+- **Main menu QUIT option:** Adds a dedicated QUIT option to the main menu,
+  with a confirmation dialog, allowing the game to be closed normally.
+
 ## Requirements
 
 - Windows 10 or 11, 64-bit, with about 20 GB free.
@@ -129,13 +156,27 @@ The scripts find Visual Studio with vswhere. Then copy `config\onechanbara.toml`
 
 ## What the port changes
 
-- `onechanbara_manifest.toml`: the game's `setjmp`/`longjmp`, so libjpeg's error path works at boot.
-- `src\onechanbara_hooks.cpp`: drops a no-op timer APC that ReXGlue 0.13.1 piles up during movies,
-  and guards a movie-skip race.
-- `patches\`: SDK patch adding `gpu.xenos.generate_missing_mips`, which builds mipmaps for the DXT
-  textures the game ships without them (removes distant shimmer).
-- `config\onechanbara.toml`: 3x internal resolution, 16x anisotropic filtering, mip generation,
-  XInput first, every content license.
+OneeVorteX includes game-specific patches, hooks, and configuration changes to improve compatibility, rendering quality, performance, and usability on PC.
+
+- **`onechanbara_manifest.toml`**: Configures the game's `setjmp`/`longjmp` behavior, allowing libjpeg's error-handling path to work correctly during startup.
+
+- **`src/onechanbara_hooks.cpp`**: Contains game-specific runtime hooks and fixes:
+  - Removes a no-op timer APC that accumulates during movies in ReXGlue 0.13.1.
+  - Guards against a movie-skip race condition.
+  - Skips the original Xbox 360 storage-device selection screen.
+  - Optimizes DLC scanning to avoid unnecessary repeated checks and loading screens.
+  - Adds a QUIT option to the main menu, allowing the game to exit normally.
+  - Fixes frame-timing issues caused by Windows timer wake-up latency, maintaining consistent 60 FPS pacing.
+
+- **`patches/`**: Contains patches to the ReXGlue SDK, including `gpu.xenos.generate_missing_mips`, which generates missing mipmaps for the game's DXT textures, reducing shimmering and visual noise on distant surfaces.
+
+- **`config/onechanbara.toml`**: Provides the default PC configuration:
+  - 3x internal rendering resolution (2160p).
+  - 16x anisotropic texture filtering.
+  - Automatic missing mipmap generation.
+  - Proportional text spacing.
+  - XInput prioritized for controller support.
+  - All content licenses enabled, avoiding console-specific content restrictions.
 
 ## DLC by hand
 
