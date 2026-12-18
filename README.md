@@ -168,7 +168,9 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - Adds a QUIT option to the main menu, allowing the game to exit normally.
   - Fixes frame-timing issues caused by Windows timer wake-up latency, maintaining consistent 60 FPS pacing.
 
-- **`patches/`**: Contains patches to the ReXGlue SDK, including `gpu.xenos.generate_missing_mips`, which generates missing mipmaps for the game's DXT textures, reducing shimmering and visual noise on distant surfaces.
+- **`patches/`**: Contains patches to the ReXGlue SDK:
+  - `0001` adds `gpu.xenos.generate_missing_mips`, which generates missing mipmaps for the game's DXT textures, reducing shimmering and visual noise on distant surfaces.
+  - `0002` decodes Xenos float16 vertex data with its extended range, which fixes the sky missing in stage 12.
 
 - **`config/onechanbara.toml`**: Provides the default PC configuration:
   - 3x internal rendering resolution (2160p).
