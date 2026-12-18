@@ -16,6 +16,8 @@ vblank_rate = 0
 [gpu.xenos]
 # Patched SDK: generate mipmaps for DXT textures the game ships without them (less shimmer).
 generate_missing_mips = true
+# Patched SDK: give the bloom mask the real scene depth (no splash haze, no seam near the ground).
+tiled_depth_resolve_fix = true
 
 [hid]
 # XInput reads the pad regardless of window focus (SDL dropped it after alt-tab). SDL stays as fallback.

@@ -1,9 +1,12 @@
 // onechanbara - ReXGlue Recompiled Project
 
 #include <array>
+#include <string>
 #include <utility>
 
 #include <rex/app/title_app.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/title_runtime.h>
 #include <rex/settings_registry.h>
 
 #include "generated/default/onechanbara_init.h"
@@ -24,16 +27,28 @@ class OnechanbaraApp : public rex::app::TitleApp {
         {"gpu.resolution_scale_y", "2"},
         {"gpu.anisotropic_override", "5"},             // 16x
         {"gpu.xenos.generate_missing_mips", "true"},   // the game ships textures without mips
+        {"gpu.xenos.tiled_depth_resolve_fix", "true"}, // bloom mask reads real scene depth
         // Draws whose pipeline is still compiling are skipped; with an empty shader cache that
         // left geometry missing for the rest of a mission. Compile in place instead.
         {"gpu.xenos.async_shader_compilation", "false"},
         {"hid.drivers", "xinput,sdl3"},                // XInput keeps the pad after alt-tab
         {"kernel.license_mask", "4294967295"},         // installed DLC counts as owned
     };
+    settings_ = &settings;
     if (auto r = onechanbara::RegisterSettings(settings); !r) return r;
     for (const auto& [name, value] : kDefaults)
       if (auto r = settings.SetText(rex::SettingLayer::kTitle, name, value); !r) return r;
     return {};
+  }
+
+  // gpu.xenos.tiled_depth_resolve_fix writes the scene depth to memory the game never touches.
+  rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
+    using namespace rex::kernel;
+    u32 shadow = title.GetGuestHeap().AllocPhysical(8 << 20, 64 << 10,
+                                                    kMemoryProtectRead | kMemoryProtectWrite, 0,
+                                                    0x1FFFFFFF, 64 << 10);
+    return settings_->SetText(rex::SettingLayer::kRuntime, "gpu.xenos.tiled_depth_resolve_shadow",
+                              std::to_string(shadow & 0x1FFFFFFF));
   }
 
   std::span<const rex::CLIAction> GetActions() const override { return kActions; }
@@ -44,6 +59,7 @@ class OnechanbaraApp : public rex::app::TitleApp {
   }
 
  private:
+  rex::SettingsRegistry* settings_ = nullptr;
   static constexpr std::array<rex::CLIAction, 1> kActions = {
       REX_CLI_ACTION(play, "Skips the launcher and starts the game.")};
 };

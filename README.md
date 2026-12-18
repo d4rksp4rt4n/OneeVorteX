@@ -171,6 +171,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
 - **`patches/`**: Contains patches to the ReXGlue SDK:
   - `0001` adds `gpu.xenos.generate_missing_mips`, which generates missing mipmaps for the game's DXT textures, reducing shimmering and visual noise on distant surfaces.
   - `0002` decodes Xenos float16 vertex data with its extended range, which fixes the sky missing in stage 12.
+  - `0003` adds `gpu.xenos.tiled_depth_resolve_fix`, which gives the bloom mask the real scene depth. It removes the white haze that water splashes left above characters and the shadow seam near the ground (Xenia shows the same glitch). The port reserves 8 MiB of guest memory at launch for it.
 
 - **`config/onechanbara.toml`**: Provides the default PC configuration:
   - 3x internal rendering resolution (2160p).
