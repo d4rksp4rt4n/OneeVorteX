@@ -1,0 +1,102 @@
+From fc2a39f561ef11c5638f255373f573f44da5182b Mon Sep 17 00:00:00 2001
+From: d4rksp4rt4n <207895001+d4rksp4rt4n@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 18:59:23 -0300
+Subject: [PATCH] gpu/d3d12: skip draws by pixel shader hash
+
+gpu.xenos.skip_pixel_shaders takes guest pixel shader ucode hashes,
+hexadecimal and comma separated, and skips the draws that use them, so
+a title can offer to turn off an effect such as depth of field. The
+setting is read once a frame.
+---
+ src/gpu/xenos/d3d12/command_processor.cpp | 27 +++++++++++++++++++++++
+ src/gpu/xenos/d3d12/command_processor.h   |  4 ++++
+ src/gpu/xenos/xenos_settings.h            |  3 +++
+ 3 files changed, 34 insertions(+)
+
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index 1a561bb..58860ad 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -11,9 +11,12 @@
+ 
+ #include <bit>
+ #include <algorithm>
++#include <charconv>
+ #include <cstdarg>
+ #include <cstring>
+ #include <sstream>
++#include <string>
++#include <string_view>
+ #include <utility>
+ 
+ #include <rex/bit.h>
+@@ -2182,6 +2185,9 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
+     // The pixel shader is only used in kColorDepth mode, see xenos::EDRAMMode.
+     if (edram_mode == xenos::EDRAMMode::kColorDepth) {
+       pixel_shader = static_cast<D3D12Shader*>(GetActivePixelShader());
++      if (pixel_shader && IsPixelShaderSkipped(pixel_shader->GetUcodeDataHash())) {
++        return true;
++      }
+       if (pixel_shader) {
+         pipeline_cache_->AnalyzeShaderUCode(*pixel_shader);
+         if (!draw_state::IsPixelShaderNeededWithRasterization(*pixel_shader, regs)) {
+@@ -2738,6 +2744,27 @@ bool D3D12CommandProcessor::IssueCopy() {
+   return IssueCopyReadbackResolvePath();
+ }
+ 
++bool D3D12CommandProcessor::IsPixelShaderSkipped(u64 ucode_hash) {
++  if (skip_shaders_frame_ != frame_current_) {  // the setting is read once a frame
++    skip_shaders_frame_ = frame_current_;
++    skip_pixel_shaders_.clear();
++    std::string list = GetXenosSettings().skip_pixel_shaders.Get();
++    for (size_t at = 0; at < list.size();) {
++      size_t end = list.find(',', at);
++      if (end == std::string::npos) end = list.size();
++      u64 hash = 0;
++      auto token = std::string_view(list).substr(at, end - at);
++      while (!token.empty() && token.front() == ' ') token.remove_prefix(1);
++      if (std::from_chars(token.data(), token.data() + token.size(), hash, 16).ec == std::errc{}) {
++        skip_pixel_shaders_.push_back(hash);
++      }
++      at = end + 1;
++    }
++  }
++  return std::find(skip_pixel_shaders_.begin(), skip_pixel_shaders_.end(), ucode_hash) !=
++         skip_pixel_shaders_.end();
++}
++
+ void D3D12CommandProcessor::HandleTiledDepthResolveFix() {
+   // Onechanbara renders 1280x720 in three 2x MSAA tiles with depth at one EDRAM base, draws the
+   // assembled frame at 1x over EDRAM from base 0, then resolves "depth" at 1x from the depth
+diff --git a/src/gpu/xenos/d3d12/command_processor.h b/src/gpu/xenos/d3d12/command_processor.h
+index 881f409..91669e2 100644
+--- a/src/gpu/xenos/d3d12/command_processor.h
++++ b/src/gpu/xenos/d3d12/command_processor.h
+@@ -384,6 +384,10 @@ class D3D12CommandProcessor : public CommandProcessor {
+   bool UpdateBindings(const D3D12Shader* vertex_shader, const D3D12Shader* pixel_shader,
+                       ID3D12RootSignature* root_signature, bool shared_memory_is_uav);
+   bool IssueCopyReadbackResolvePath();
++  // gpu.xenos.skip_pixel_shaders.
++  bool IsPixelShaderSkipped(u64 ucode_hash);
++  u64 skip_shaders_frame_ = UINT64_MAX;
++  std::vector<u64> skip_pixel_shaders_;
+   // gpu.xenos.tiled_depth_resolve_fix.
+   void HandleTiledDepthResolveFix();
+   bool tdr_redirect_armed_ = false;
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index 0a0d17b..851cd30 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -107,6 +107,9 @@ class XenosSettings : public SettingOwner {
+               "EDRAM the frame has already overwritten: copy each tile's depth to "
+               "tiled_depth_resolve_shadow while the tile is still in EDRAM, and make the fetches "
+               "after the 1x copy read it");
++  REX_SETTING(std::string, skip_pixel_shaders, "",
++              "Guest pixel shader ucode hashes, hexadecimal and comma separated, whose draws are "
++              "skipped, to turn off an effect");
+   REX_SETTING(u32, tiled_depth_resolve_shadow, 0,
+               "Physical address of 8 MiB of guest memory the title reserved for "
+               "tiled_depth_resolve_fix, set at launch; 0 disables the fix");
+-- 
+2.56.0.windows.2
+

@@ -290,6 +290,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     vsync_ = Text("gpu.vsync") == "true";
     fullscreen_ = Text("ui.fullscreen") == "true";
     spacing_ = Text("onechanbara.proportional_text") != "false";
+    dof_ = Text("onechanbara.depth_of_field") != "false";
     keyboard_ = Text("hid.mnk_mode") == "true";
   }
 
@@ -423,6 +424,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     if (ImGui::Combo("Texture filtering", &aniso_index, kAniso, IM_ARRAYSIZE(kAniso)))
       aniso_ = aniso_index - 1;
     ImGui::Checkbox("Generate missing mipmaps (less shimmer in the distance)", &mips_);
+    ImGui::Checkbox("Depth of field (distance blur)", &dof_);
     ImGui::Checkbox("VSync", &vsync_);
     ImGui::SameLine();
     ImGui::Checkbox("Fullscreen", &fullscreen_);
@@ -517,6 +519,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
         !Set("gpu.vsync", vsync_ ? "true" : "false") ||
         !Set("ui.fullscreen", fullscreen_ ? "true" : "false") ||
         !Set("onechanbara.proportional_text", spacing_ ? "true" : "false") ||
+        !Set("onechanbara.depth_of_field", dof_ ? "true" : "false") ||
         !Set("hid.mnk_mode", keyboard_ ? "true" : "false") || !SaveConfig())
       return;
     if (!settings_.GetRestartPending().empty()) {
@@ -535,7 +538,8 @@ class LauncherDialog final : public rex::ui::DialogBase {
   std::vector<Package> packages_;
   Job game_job_, dlc_job_;
   int scale_ = 2, aniso_ = 5;
-  bool mips_ = true, vsync_ = true, fullscreen_ = true, spacing_ = true, keyboard_ = false;
+  bool mips_ = true, vsync_ = true, fullscreen_ = true, spacing_ = true, dof_ = true,
+       keyboard_ = false;
   std::string error_;
   float s_ = 1;
 };

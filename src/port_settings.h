@@ -12,6 +12,8 @@ class PortSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, proportional_text, true,
               "Space letters by their width in the game's text (the console spaces them evenly)");
+  REX_SETTING(bool, depth_of_field, true,
+              "The game's depth of field, which blurs the distance; restart to apply");
 };
 
 PortSettings& Settings();

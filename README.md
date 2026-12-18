@@ -24,6 +24,8 @@ performance optimizations, and PC-specific quality-of-life features.
   improved texture clarity, especially at oblique viewing angles.
 - **Proportional text spacing:** Improves the appearance and readability
   of Latin text by spacing characters according to their actual widths.
+- **Optional depth of field:** The distance blur can be turned off for a sharp
+  picture.
 
 ### Performance Improvements
 - **Consistent 60 FPS:** Improved frame pacing eliminates accumulated
@@ -35,7 +37,9 @@ performance optimizations, and PC-specific quality-of-life features.
 - **Optimized DLC checks:** Avoids unnecessary repeated DLC scans and
   skips the checking popup when the results are already available.
 - **Main menu QUIT option:** Adds a dedicated QUIT option to the main menu,
-  with a confirmation dialog, allowing the game to be closed normally.
+  with a confirmation dialog, allowing the game to be closed normally. The menu
+  is centred to make room for it.
+- **PC wording:** Messages say "PC" instead of "Xbox 360 console".
 
 ## Requirements
 
@@ -104,6 +108,7 @@ so when it's there the individual packs are skipped (installing both lists each 
 | Render | Internal resolution: 720p (original), 1440p or 2160p. With fullscreen the picture is scaled to your screen, so 1440p also looks sharper on a 1080p monitor. |
 | Texture filtering | Anisotropic filtering, or the game's own. |
 | Generate missing mipmaps | Removes the shimmer on distant textures the game ships without mipmaps. |
+| Depth of field | The game's distance blur; off gives a sharp picture. |
 | Proportional text spacing | Spaces letters by their width; off keeps the console's even spacing. |
 | Keyboard as controller | Play with the keyboard (see *Keyboard controls*). |
 | VSync, Fullscreen | |
@@ -165,13 +170,16 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - Guards against a movie-skip race condition.
   - Skips the original Xbox 360 storage-device selection screen.
   - Optimizes DLC scanning to avoid unnecessary repeated checks and loading screens.
-  - Adds a QUIT option to the main menu, allowing the game to exit normally.
+  - Adds a QUIT option to the main menu, allowing the game to exit normally, and centres the menu.
+  - Replaces "Xbox 360 console" and "your console" with "PC" in the game's messages.
+  - `onechanbara.depth_of_field` off skips the depth-of-field pass (through SDK patch `0004`).
   - Fixes frame-timing issues caused by Windows timer wake-up latency, maintaining consistent 60 FPS pacing.
 
 - **`patches/`**: Contains patches to the ReXGlue SDK:
   - `0001` adds `gpu.xenos.generate_missing_mips`, which generates missing mipmaps for the game's DXT textures, reducing shimmering and visual noise on distant surfaces.
   - `0002` decodes Xenos float16 vertex data with its extended range, which fixes the sky missing in stage 12.
-  - `0003` adds `gpu.xenos.tiled_depth_resolve_fix`, which gives the bloom mask the real scene depth. It removes the white haze that water splashes left above characters and the shadow seam near the ground (Xenia shows the same glitch). The port reserves 8 MiB of guest memory at launch for it.
+  - `0003` adds `gpu.xenos.tiled_depth_resolve_fix`, which gives the depth-of-field mask the real scene depth. It removes the white haze that water splashes left above characters and the shadow seam near the ground (Xenia shows the same glitch). The port reserves 8 MiB of guest memory at launch for it.
+  - `0004` adds `gpu.xenos.skip_pixel_shaders`, which skips the draws of the given guest pixel shaders, to turn an effect off.
 
 - **`config/onechanbara.toml`**: Provides the default PC configuration:
   - 3x internal rendering resolution (2160p).

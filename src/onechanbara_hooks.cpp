@@ -3,12 +3,18 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <mutex>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include <rex/app/app.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/title_runtime.h>
 #include <rex/logging/log_category.h>
 #include <rex/ppc/midasm.h>
 
@@ -288,7 +294,9 @@ constexpr u32 kPopup = 0x87ED4750;
 constexpr u32 kSoundMove = 0x810008, kSoundOk = 0x810002;
 constexpr u32 kMsgQuit = 7;  // "Are you sure you want to quit? Any unsaved progress will be lost."
 constexpr int kTex = 512, kCellH = 64, kCellW = 197, kCellX = 310, kSilverY = 97, kOrangeY = 166;
-constexpr float kRowY = 80 + 72 * 8;
+// Nine rows fill y 80..720 against the bottom edge; the whole menu moves up to centre them.
+constexpr float kShiftY = 40;
+constexpr float kRowY = 80 + 72 * 8 - kShiftY;
 // QUIT's cell on the row: rows span x 384..896 (the 512-px texture row), cut in 8-px slash pieces;
 // the cell starts on a piece edge, 2.5 px right of centre.
 constexpr int kGridX = 160;
@@ -342,7 +350,21 @@ bool OpenTga(u8* p, u32 size, Tga& t) {
 struct Letter {
   int cell_y, x0, x1, fill0, fill1, dy;
   std::vector<u8> mask;  // (x1 - x0) * kCellH
+  std::vector<int> left, right;  // per cell row, the solid fill's first and last column, or -1
 };
+
+// The closest the solid fills of two letters come on any row, b placed `offset` px right of a
+// (positions relative to each letter's x0).
+int FillGap(const Letter& a, const Letter& b, int offset) {
+  int gap = INT_MAX;
+  for (int y = 0; y < kCellH; ++y) {
+    const int ya = y - a.dy, yb = y - b.dy;
+    if (ya < 0 || ya >= kCellH || yb < 0 || yb >= kCellH) continue;
+    if (a.right[ya] < 0 || b.left[yb] < 0) continue;
+    gap = std::min(gap, offset + b.left[yb] - a.right[ya]);
+  }
+  return gap;
+}
 
 // Splits a word row into letters: seeds on each letter's solid fill, grown over its outline and
 // glow (breadth first, so neighbours split where their glows meet). Returns false unless the row
@@ -390,8 +412,18 @@ bool SplitWord(const Tga& t, int cell_y, int count, std::vector<Letter>& out) {
     for (int at = 0; at < kTex * kCellH; ++at)
       if (label[at] == i + 1) l.x0 = std::min(l.x0, at % kTex), l.x1 = std::max(l.x1, at % kTex + 1);
     l.mask.assign((l.x1 - l.x0) * kCellH, 0);
+    l.left.assign(kCellH, -1);
+    l.right.assign(kCellH, -1);
     for (int y = 0; y < kCellH; ++y)
-      for (int x = l.x0; x < l.x1; ++x) l.mask[y * (l.x1 - l.x0) + x - l.x0] = label[y * kTex + x] == i + 1;
+      for (int x = l.x0; x < l.x1; ++x) {
+        if (label[y * kTex + x] != i + 1) continue;
+        l.mask[y * (l.x1 - l.x0) + x - l.x0] = 1;
+        const u8* p = t.At(x, cell_y + y);
+        if (p[3] > 250 && (p[0] + p[1] + p[2]) > 180) {
+          if (l.left[y] < 0) l.left[y] = x - l.x0;
+          l.right[y] = x - l.x0;
+        }
+      }
     out.push_back(std::move(l));
   }
   return true;
@@ -425,15 +457,27 @@ bool BuildArt(u8* tex10, u32 size10, u8* tex11, u32 size11, u8* tex12, u32 size1
   if (!SplitWord(silver, 256, 5, quest) || !SplitWord(silver, 384, 4, view)) return false;
   view[1].dy = -1;  // VIEW's row sits 1 px lower in its cell than QUEST's
   const std::vector<const Letter*> quit = {&quest[0], &quest[1], &view[1], &quest[4]};
+  // Space the letters as QUEST is: the closest their fills come on any row (the letters slant, so
+  // whole columns would let T's bar run into the I). Tighter if the cell is too narrow.
+  int target = 0;
+  for (int k = 0; k + 1 < 5; ++k)
+    target += FillGap(quest[k], quest[k + 1], quest[k + 1].x0 - quest[k].x0);
+  target /= 4;
   std::vector<int> pos;
-  int right = 0, width = 0;
-  for (const Letter* l : quit) {
-    const int p = pos.empty() ? 0 : right + 8 - (l->fill0 - l->x0);
-    pos.push_back(p);
-    right = p + l->fill1 - l->x0;
-    width = std::max(width, p + l->x1 - l->x0);
+  int width = 0;
+  for (; target >= 0; --target) {
+    pos.assign(1, 0);
+    width = quit[0]->x1 - quit[0]->x0;
+    for (size_t k = 1; k < quit.size(); ++k) {
+      int p = pos.back() - (quit[k]->x1 - quit[k]->x0);
+      while (FillGap(*quit[k - 1], *quit[k], p - pos.back()) < target) ++p;
+      pos.push_back(p);
+      width = std::max(width, p + quit[k]->x1 - quit[k]->x0);
+    }
+    if (width <= kCellW - 2) break;
   }
-  if (width > kCellW - 2) return false;
+  if (target < 0) return false;
+  REXLOG_INFO("Mode select: QUIT letters {} px apart", target);
   for (int& p : pos) p += (kCellW - width) / 2;
   for (const int y0 : {kSilverY, kOrangeY}) {  // the cells and a 2 px border must be empty
     for (int y = y0 - 2; y < y0 + kCellH + 2; ++y)
@@ -613,9 +657,11 @@ REX_MIDASM_BRANCH(QuitDrawSelected, (PPCContext& c, void* r3)) {
 }
 REX_MIDASM_AT(QuitDrawSelected, 0x82378088, before, 0x8237808C, ctx, r3);
 
-// sub_82191370: f4..f7 texture pixel rect, texture at 124 of the caller's frame (r26 the holder).
+// sub_82191370: f1 x centre, f2 y, f4..f7 texture pixel rect, texture at 124 of the caller's frame
+// (r26 the holder).
 REX_MIDASM_HOOK(QuitOrangeWord, (PPCContext& c, void* r26)) {
   using namespace quit_menu;
+  c.f2.f64 -= kShiftY;
   if (!drawing) return;
   u8* base = Base(r26, c.r26.u32);
   const u32 orange = c.r26.u32 + (12 + 3) * kSlotStride, splash = c.r26.u32 + (10 + 3) * kSlotStride;
@@ -631,6 +677,22 @@ REX_MIDASM_HOOK(QuitOrangeWord, (PPCContext& c, void* r26)) {
   }
 }
 REX_MIDASM_AT(QuitOrangeWord, 0x823766C0, before, ctx, r26);
+
+// The rest of the menu's rows move up by kShiftY: the plain rows (row * 72 in f18), the selected
+// row's blood splash (f2), its slash pieces (row offset f27) and the slash animation's row (f28).
+// Rows 1 and 6 can also be drawn in another state from fixed tops and bottoms (f23/f22, f25/f24).
+REX_MIDASM_HOOK(MenuRowsUp, (PPCRegister& f18)) { f18.f64 -= quit_menu::kShiftY; }
+REX_MIDASM_AT(MenuRowsUp, 0x823781F4, before, f18);
+REX_MIDASM_HOOK(MenuFixedRowsUp, (PPCContext& c)) {
+  for (PPCRegister* f : {&c.f22, &c.f23, &c.f24, &c.f25}) f->f64 -= quit_menu::kShiftY;
+}
+REX_MIDASM_AT(MenuFixedRowsUp, 0x82378100, after, ctx);
+REX_MIDASM_HOOK(MenuSplashUp, (PPCRegister& f2)) { f2.f64 -= quit_menu::kShiftY; }
+REX_MIDASM_AT(MenuSplashUp, 0x823763E0, before, f2);
+REX_MIDASM_HOOK(MenuPiecesUp, (PPCRegister& f27)) { f27.f64 -= quit_menu::kShiftY; }
+REX_MIDASM_AT(MenuPiecesUp, 0x823764AC, after, f27);
+REX_MIDASM_HOOK(MenuSlashUp, (PPCRegister& f28)) { f28.f64 -= quit_menu::kShiftY; }
+REX_MIDASM_AT(MenuSlashUp, 0x82376784, after, f28);
 
 // The row loop skips the cursor's row (drawn as selected); with QUIT selected, OPTIONS is a row.
 REX_MIDASM_HOOK(QuitRowSkip, (PPCRegister& r11)) {
@@ -666,3 +728,55 @@ REX_MIDASM_HOOK(QuitDrawRow, (PPCContext& c, void* r31)) {
   c.r1.u64 += 0x200;
 }
 REX_MIDASM_AT(QuitDrawRow, 0x8237823C, before, ctx, r31);
+
+// Messages (sub_823F0118: message id r3 -> the current language's string): "Xbox 360 console" and
+// "your console" read "PC", as in the loading and saving boxes' "Please don't turn off your Xbox 360
+// console." / "... your console." The strings are in
+// read-only memory, so the result points to an edited copy, made once per string. ASCII or
+// UTF-16BE.
+REX_MIDASM_HOOK(MessagePc, (PPCContext& c, u8* r13_host)) {
+  if (!c.r3.u32) return;
+  static std::mutex lock;
+  static std::unordered_map<u32, u32> copies;  // original -> edited copy, or itself if unchanged
+  std::lock_guard guard(lock);
+  if (auto it = copies.find(c.r3.u32); it != copies.end()) {
+    c.r3.u64 = it->second;
+    return;
+  }
+  u8* base = r13_host - c.r13.u32;
+  const u8* p = base + c.r3.u32;
+  const bool wide = p[0] == 0 && p[1] != 0;
+  const size_t unit = wide ? 2 : 1;
+  std::vector<u16> text;
+  for (size_t i = 0; i < 4096; ++i) {
+    const u16 ch = wide ? u16(p[i * 2] << 8 | p[i * 2 + 1]) : p[i];
+    if (!ch) break;
+    text.push_back(ch);
+  }
+  static constexpr std::string_view kRules[][2] = {{"Xbox 360 console", "PC"},
+                                                    {"your console", "your PC"}};
+  bool changed = false;
+  for (const auto& [from_text, to_text] : kRules) {
+    const std::vector<u16> from(from_text.begin(), from_text.end()), to(to_text.begin(), to_text.end());
+    for (auto at = text.begin(); (at = std::search(at, text.end(), from.begin(), from.end())) != text.end();) {
+      at = text.insert(text.erase(at, at + from.size()), to.begin(), to.end()) + to.size();
+      changed = true;
+    }
+  }
+  u32 result = c.r3.u32;
+  if (changed) {
+    const u32 bytes = u32((text.size() + 1) * unit);
+    if (const u32 copy = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(bytes)) {
+      u8* d = base + copy;
+      for (size_t i = 0; i <= text.size(); ++i) {
+        const u16 ch = i < text.size() ? text[i] : 0;
+        if (wide) d[i * 2] = u8(ch >> 8), d[i * 2 + 1] = u8(ch);
+        else d[i] = u8(ch);
+      }
+      result = copy;
+    }
+  }
+  copies.emplace(c.r3.u32, result);
+  c.r3.u64 = result;
+}
+REX_MIDASM_AT(MessagePc, 0x823F0148, before, ctx, r13);

@@ -27,7 +27,7 @@ class OnechanbaraApp : public rex::app::TitleApp {
         {"gpu.resolution_scale_y", "2"},
         {"gpu.anisotropic_override", "5"},             // 16x
         {"gpu.xenos.generate_missing_mips", "true"},   // the game ships textures without mips
-        {"gpu.xenos.tiled_depth_resolve_fix", "true"}, // bloom mask reads real scene depth
+        {"gpu.xenos.tiled_depth_resolve_fix", "true"}, // depth-of-field mask reads real depth
         // Draws whose pipeline is still compiling are skipped; with an empty shader cache that
         // left geometry missing for the rest of a mission. Compile in place instead.
         {"gpu.xenos.async_shader_compilation", "false"},
@@ -47,8 +47,16 @@ class OnechanbaraApp : public rex::app::TitleApp {
     u32 shadow = title.GetGuestHeap().AllocPhysical(8 << 20, 64 << 10,
                                                     kMemoryProtectRead | kMemoryProtectWrite, 0,
                                                     0x1FFFFFFF, 64 << 10);
-    return settings_->SetText(rex::SettingLayer::kRuntime, "gpu.xenos.tiled_depth_resolve_shadow",
-                              std::to_string(shadow & 0x1FFFFFFF));
+    if (auto r = settings_->SetText(rex::SettingLayer::kRuntime,
+                                    "gpu.xenos.tiled_depth_resolve_shadow",
+                                    std::to_string(shadow & 0x1FFFFFFF));
+        !r)
+      return r;
+    // onechanbara.depth_of_field off: skip the pass that blends the blurred frame in.
+    if (!onechanbara::Settings().depth_of_field.Get())
+      return settings_->SetText(rex::SettingLayer::kRuntime, "gpu.xenos.skip_pixel_shaders",
+                                "A56BA0A98E74515C");
+    return {};
   }
 
   std::span<const rex::CLIAction> GetActions() const override { return kActions; }
