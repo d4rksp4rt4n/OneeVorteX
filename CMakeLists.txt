@@ -23,7 +23,7 @@ add_library(onechanbara_common OBJECT ${ONECHANBARA_HOST_SOURCES})
 rexglue_setup_host_library(onechanbara_common)
 
 if (WIN32)
-  add_executable(onechanbara WIN32 src/main.cpp)
+  add_executable(onechanbara WIN32 src/main.cpp src/onechanbara.rc)
 else ()
   add_executable(onechanbara src/main.cpp)
 endif ()

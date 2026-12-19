@@ -14,6 +14,9 @@ class PortSettings final : public rex::SettingOwner {
               "Space letters by their width in the game's text (the console spaces them evenly)");
   REX_SETTING(bool, depth_of_field, true,
               "The game's depth of field, which blurs the distance; restart to apply");
+  REX_SETTING(bool, show_launcher, true,
+              "Open the launcher at startup; off starts the game directly (hold Shift or pass "
+              "--launcher to see it again)");
 };
 
 PortSettings& Settings();

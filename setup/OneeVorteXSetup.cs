@@ -68,9 +68,24 @@ class Toggle : CheckBox
     }
 }
 
+// A flat button whose text stays readable when disabled: WinForms greys it into the dark background.
+class FlatButton : Button
+{
+    public bool Primary;
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        if (Enabled) { base.OnPaint(e); return; }
+        var r = new Rectangle(0, 0, Width - 1, Height - 1);
+        e.Graphics.Clear(Parent.BackColor);
+        using (var b = new SolidBrush(Primary ? Color.FromArgb(84, 32, 42) : Setup.Card)) e.Graphics.FillRectangle(b, r);
+        using (var p = new Pen(Primary ? Color.FromArgb(84, 32, 42) : Color.FromArgb(60, 50, 64))) e.Graphics.DrawRectangle(p, r);
+        TextRenderer.DrawText(e.Graphics, Text, Font, r, Setup.Dim, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+    }
+}
+
 class Setup : Form
 {
-    public const string Version = "1.1";
+    public const string Version = "1.2";
     const string RepoUrl = "https://github.com/d4rksp4rt4n/OneeVorteX.git";
     // SHA-1 of the supported default.xex after its header (the header differs between dumps).
     const string XexImageSha1 = "CB2CED07372D5F55745F4666B7D5F073B2A948ED";
@@ -96,14 +111,14 @@ class Setup : Form
     readonly Label tools = new Label(), source = new Label(), sdk = new Label(), game = new Label(), build = new Label();
     readonly RadioButton[] scale = { new RadioButton(), new RadioButton(), new RadioButton() };
     readonly ComboBox filter = new ComboBox();
-    readonly Toggle mips = new Toggle(), vsync = new Toggle(), fullscreen = new Toggle(), spacing = new Toggle(), keyboard = new Toggle();
+    readonly Toggle mips = new Toggle(), vsync = new Toggle(), fullscreen = new Toggle(), spacing = new Toggle(), keyboard = new Toggle(), dof = new Toggle(), launcher = new Toggle();
     readonly TextBox dlcBox = new TextBox();
     readonly ListBox dlcList = new ListBox();
-    readonly Button installDlc = new Button();
+    readonly FlatButton installDlc = new FlatButton();
     const int HeaderHeight = 176;
     static readonly Image Banner = LoadImage("banner.jpg"), Logo = LoadImage("logo.png");
-    readonly Button installTools = new Button(), runSetup = new Button(), play = new Button(), browseRoot = new Button();
-    readonly LinkLabel gameLauncher = new LinkLabel();
+    readonly FlatButton installTools = new FlatButton(), runSetup = new FlatButton(), play = new FlatButton(), browseRoot = new FlatButton();
+    readonly LinkLabel gameLauncher = new LinkLabel(), shortcut = new LinkLabel();
     volatile bool busy;
 
     [STAThread]
@@ -121,7 +136,7 @@ class Setup : Form
         FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(720, 887);
+        ClientSize = new Size(720, 941);
 
         var header = new Panel { Location = Point.Empty, Size = new Size(720, HeaderHeight) };
         header.Paint += (s, e) => PaintHeader(e.Graphics, header.ClientRectangle);
@@ -146,7 +161,7 @@ class Setup : Form
 
         y = Section("Game", 18, y, 684);
         Place(isoBox, 18, y, 590);
-        var browseIso = new Button(); Place(browseIso, 616, y - 1, 86); browseIso.Text = "Browse..."; Style(browseIso, false);
+        var browseIso = new FlatButton(); Place(browseIso, 616, y - 1, 86); browseIso.Text = "Browse..."; Style(browseIso, false);
         browseIso.Click += delegate { PickIso(); };
         y += 30;
         y = Status(game, y);
@@ -164,24 +179,35 @@ class Setup : Form
             scale[i].Text = names[i]; scale[i].AutoSize = true; scale[i].ForeColor = Fg;
             scale[i].Location = new Point(18 + 76 * i, y); Controls.Add(scale[i]);
         }
-        Controls.Add(new Label { Text = "render", ForeColor = Dim, AutoSize = true, Location = new Point(250, y + 2) });
+        Controls.Add(new Label { Text = "resolution", ForeColor = Dim, AutoSize = true, Location = new Point(250, y + 2) });
         y += 30;
         filter.DropDownStyle = ComboBoxStyle.DropDownList; filter.FlatStyle = FlatStyle.Flat;
         filter.BackColor = Card; filter.ForeColor = Fg;
+        filter.DrawMode = DrawMode.OwnerDrawFixed;  // the system draws a white box otherwise
+        filter.DrawItem += (s, e) =>
+        {
+            if (e.Index < 0) return;
+            bool hot = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
+            using (var b = new SolidBrush(hot ? Color.FromArgb(52, 46, 58) : Card)) e.Graphics.FillRectangle(b, e.Bounds);
+            TextRenderer.DrawText(e.Graphics, filter.Items[e.Index].ToString(), filter.Font, e.Bounds, Fg,
+                                  TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+        };
         filter.Items.AddRange(new object[] { "Game default", "Off", "1x", "2x", "4x", "8x", "16x" });
         Place(filter, 18, y, 120);
         Controls.Add(new Label { Text = "texture filtering", ForeColor = Dim, AutoSize = true, Location = new Point(146, y + 3) });
         y += 32;
         mips.Text = "Generate missing mipmaps"; Place(mips, 18, y, 330); y += 27;
+        dof.Text = "Depth of field (distance blur)"; Place(dof, 18, y, 330); y += 27;
         spacing.Text = "Proportional text spacing"; Place(spacing, 18, y, 330); y += 27;
         keyboard.Text = "Keyboard as controller"; Place(keyboard, 18, y, 330); y += 27;
         vsync.Text = "VSync"; Place(vsync, 18, y, 330); y += 27;
         fullscreen.Text = "Fullscreen"; Place(fullscreen, 18, y, 330); y += 27;
+        launcher.Text = "Game launcher at startup (Shift shows it)"; Place(launcher, 18, y, 330); y += 27;
         int bottom = y;
 
         y = Section("DLC", x2, top, w2);
         Place(dlcBox, x2, y, w2 - 94);
-        var browseDlc = new Button(); Place(browseDlc, x2 + w2 - 86, y - 1, 86); browseDlc.Text = "Browse..."; Style(browseDlc, false);
+        var browseDlc = new FlatButton(); Place(browseDlc, x2 + w2 - 86, y - 1, 86); browseDlc.Text = "Browse..."; Style(browseDlc, false);
         browseDlc.Click += delegate { PickDlc(); };
         dlcBox.Leave += delegate { ScanDlc(); };
         y += 30;
@@ -199,8 +225,12 @@ class Setup : Form
         play.Click += delegate { Play(); };
         gameLauncher.Text = "Game launcher"; gameLauncher.AutoSize = true; gameLauncher.LinkColor = Fg;
         gameLauncher.ActiveLinkColor = Accent; gameLauncher.Location = new Point(312, y + 8);
-        gameLauncher.LinkClicked += delegate { Launch(""); };
+        gameLauncher.LinkClicked += delegate { Launch("--launcher"); };
         Controls.Add(gameLauncher);
+        shortcut.Text = "Desktop shortcut"; shortcut.AutoSize = true; shortcut.LinkColor = Fg;
+        shortcut.ActiveLinkColor = Accent; shortcut.Location = new Point(430, y + 8);
+        shortcut.LinkClicked += delegate { MakeShortcut(); };
+        Controls.Add(shortcut);
         y += 46;
 
         log.Multiline = true; log.ReadOnly = true; log.ScrollBars = ScrollBars.Vertical; log.WordWrap = true;
@@ -262,7 +292,7 @@ class Setup : Form
         if (Logo != null)
         {
             int h = r.Height + 30, w = h * Logo.Width / Logo.Height;
-            g.DrawImage(Logo, new Rectangle(r.Right - w + 4, r.Y - 22, w, h));
+            g.DrawImage(Logo, new Rectangle(r.Right - w - 70, r.Y - 22, w, h));  // in from the edge
         }
     }
     int Status(Label l, int y)
@@ -277,6 +307,8 @@ class Setup : Form
     }
     static void Style(Button b, bool primary)
     {
+        var fb = b as FlatButton;
+        if (fb != null) fb.Primary = primary;
         b.FlatStyle = FlatStyle.Flat; b.Height = 27; b.Cursor = Cursors.Hand;
         b.BackColor = primary ? Accent : Card; b.ForeColor = Fg;
         b.FlatAppearance.BorderColor = primary ? Accent : Color.FromArgb(76, 68, 82);
@@ -377,7 +409,7 @@ class Setup : Form
         Mark(build, built, built ? "Game built: " + GameExe : "Game: built when you set up (first time, 10 to 30 minutes)");
         installTools.Enabled = !busy && !tools_ok;
         runSetup.Enabled = !busy;
-        play.Enabled = gameLauncher.Enabled = !busy && built && game_ok;
+        play.Enabled = gameLauncher.Enabled = shortcut.Enabled = !busy && built && game_ok;
         browseRoot.Enabled = !busy && !inRepo;
         installDlc.Enabled = !busy && built && File.Exists(Sdk) && packages.Any(k => k.State == DlcState.New);
     }
@@ -667,6 +699,8 @@ class Setup : Form
         fullscreen.Checked = Get(lines, "ui", "fullscreen") != "false";
         spacing.Checked = Get(lines, "onechanbara", "proportional_text") != "false";
         keyboard.Checked = Get(lines, "hid", "mnk_mode") == "true";
+        dof.Checked = Get(lines, "onechanbara", "depth_of_field") != "false";
+        launcher.Checked = Get(lines, "onechanbara", "show_launcher") != "false";
     }
     // Writes the options; returns an error message or null.
     string SaveOptions()
@@ -686,6 +720,8 @@ class Setup : Form
             Set(lines, "ui", "fullscreen", fullscreen.Checked ? "true" : "false");
             Set(lines, "onechanbara", "proportional_text", spacing.Checked ? "true" : "false");
             Set(lines, "hid", "mnk_mode", keyboard.Checked ? "true" : "false");
+            Set(lines, "onechanbara", "depth_of_field", dof.Checked ? "true" : "false");
+            Set(lines, "onechanbara", "show_launcher", launcher.Checked ? "true" : "false");
             Set(lines, "title", "game_root", "'" + root.Replace('\\', '/') + "'");
             File.WriteAllLines(ConfigFile, lines, new UTF8Encoding(false));
             return null;
@@ -745,6 +781,27 @@ class Setup : Form
         string error = SaveOptions();
         if (error != null) { Log(error); return; }
         Launch("--play");
+    }
+    // OneeVorteX.lnk on the desktop: the game with its launcher, with the game's icon.
+    void MakeShortcut()
+    {
+        string error = SaveOptions();
+        if (error != null) { Log(error); return; }
+        try
+        {
+            string lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "OneeVorteX.lnk");
+            object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+            object link = shell.GetType().InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
+            Action<string, object> set = (name, value) =>
+                link.GetType().InvokeMember(name, System.Reflection.BindingFlags.SetProperty, null, link, new[] { value });
+            set("TargetPath", GameExe);
+            set("WorkingDirectory", Path.GetDirectoryName(GameExe));
+            set("IconLocation", GameExe + ",0");
+            set("Description", "Onechanbara: Bikini Samurai Squad (OneeVorteX)");
+            link.GetType().InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, link, null);
+            Log("Shortcut created: " + lnk);
+        }
+        catch (Exception e) { Log("Couldn't create the shortcut: " + e.Message); }
     }
     void Launch(string args)
     {

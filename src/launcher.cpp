@@ -6,8 +6,10 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <cfloat>
 #include <cstring>
 #include <format>
+#include <initializer_list>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -266,6 +268,58 @@ struct Package {
   bool in_bundle = false;  // the bundle is present, so this pack comes with it
 };
 
+// The setup's look: its palette, Segoe UI, section headers in the accent colour.
+constexpr ImVec4 Rgb(int r, int g, int b, float a = 1) { return {r / 255.f, g / 255.f, b / 255.f, a}; }
+constexpr ImVec4 kBg = Rgb(24, 20, 27), kCard = Rgb(36, 31, 40), kCardHover = Rgb(52, 46, 58),
+                 kLine = Rgb(60, 50, 64), kFg = Rgb(234, 228, 238), kDim = Rgb(150, 142, 158),
+                 kAccent = Rgb(196, 30, 46), kAccentHover = Rgb(220, 56, 72),
+                 kGood = Rgb(110, 200, 120), kWarn = Rgb(240, 190, 90), kBad = Rgb(240, 100, 100);
+
+// A Windows font, or null (the UI's own font then stands in, at the same size).
+ImFont* WindowsFont(const char* file) {
+  char win[MAX_PATH];
+  if (!ImGui::GetCurrentContext() || !GetWindowsDirectoryA(win, MAX_PATH)) return nullptr;
+  const std::string path = std::string(win) + "\\Fonts\\" + file;
+  std::error_code ec;
+  return fs::exists(path, ec) ? ImGui::GetIO().Fonts->AddFontFromFileTTF(path.c_str(), 16) : nullptr;
+}
+
+void ApplyTheme(ImGuiStyle& st, float scale) {
+  st = ImGuiStyle();
+  st.WindowPadding = {28, 22};
+  st.FramePadding = {10, 6};
+  st.ItemSpacing = {10, 8};
+  st.ItemInnerSpacing = {8, 6};
+  st.WindowRounding = 10;
+  st.ChildRounding = st.FrameRounding = st.PopupRounding = st.GrabRounding = 5;
+  st.WindowBorderSize = st.ChildBorderSize = 1;
+  st.FrameBorderSize = 0;
+  st.ScaleAllSizes(scale);
+  ImVec4* c = st.Colors;
+  c[ImGuiCol_Text] = kFg;
+  c[ImGuiCol_TextDisabled] = kDim;
+  c[ImGuiCol_WindowBg] = kBg;
+  c[ImGuiCol_ChildBg] = kCard;
+  c[ImGuiCol_PopupBg] = kCard;
+  c[ImGuiCol_Border] = kLine;
+  c[ImGuiCol_Separator] = kLine;
+  c[ImGuiCol_FrameBg] = kCard;
+  c[ImGuiCol_FrameBgHovered] = kCardHover;
+  c[ImGuiCol_FrameBgActive] = kCardHover;
+  c[ImGuiCol_Button] = kCard;
+  c[ImGuiCol_ButtonHovered] = kCardHover;
+  c[ImGuiCol_ButtonActive] = kLine;
+  c[ImGuiCol_Header] = kCardHover;
+  c[ImGuiCol_HeaderHovered] = kCardHover;
+  c[ImGuiCol_HeaderActive] = kLine;
+  c[ImGuiCol_CheckMark] = kAccent;
+  c[ImGuiCol_PlotHistogram] = kAccent;
+  c[ImGuiCol_TextSelectedBg] = Rgb(196, 30, 46, 0.45f);
+  c[ImGuiCol_ScrollbarBg] = kCard;
+  c[ImGuiCol_ScrollbarGrab] = kLine;
+  c[ImGuiCol_NavCursor] = kAccent;
+}
+
 class LauncherDialog final : public rex::ui::DialogBase {
  public:
   LauncherDialog() : settings_(rex::GetSettingsRegistry()) {
@@ -291,6 +345,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     fullscreen_ = Text("ui.fullscreen") == "true";
     spacing_ = Text("onechanbara.proportional_text") != "false";
     dof_ = Text("onechanbara.depth_of_field") != "false";
+    show_launcher_ = Text("onechanbara.show_launcher") != "false";
     keyboard_ = Text("hid.mnk_mode") == "true";
   }
 
@@ -298,32 +353,37 @@ class LauncherDialog final : public rex::ui::DialogBase {
 
   bool Draw(ImGuiIO& io) override {
     PollJobs();
+    if (!fonts_loaded_) {  // here: the UI's context is current only while it draws
+      regular_ = WindowsFont("segoeui.ttf");
+      bold_ = WindowsFont("seguisb.ttf");
+      fonts_loaded_ = true;
+    }
+    s_ = std::clamp(io.DisplaySize.y / 780.f, 0.9f, 3.f);  // readable on big screens
+    // A dark backdrop with a faint red glow at the bottom, behind the panel.
+    ImGui::GetBackgroundDrawList()->AddRectFilledMultiColor(
+        {0, 0}, io.DisplaySize, ImGui::GetColorU32(Rgb(14, 11, 16)), ImGui::GetColorU32(Rgb(14, 11, 16)),
+        ImGui::GetColorU32(Rgb(58, 10, 18)), ImGui::GetColorU32(Rgb(58, 10, 18)));
+
+    // The global style is shared with the SDK's overlays: theme only this window.
+    const ImGuiStyle saved = ImGui::GetStyle();
+    ApplyTheme(ImGui::GetStyle(), s_);
+    ImGui::PushFont(regular_, 16 * s_);
     ImGui::SetNextWindowPos({io.DisplaySize.x / 2, io.DisplaySize.y / 2}, ImGuiCond_Always,
                             {0.5f, 0.5f});
-    s_ = std::clamp(io.DisplaySize.y / 600.f, 1.f, 3.f);  // readable on big screens
-    ImGui::SetNextWindowSize({std::min(io.DisplaySize.x - 40, 820.f * s_), 0});
-    ImGui::Begin("OneeVorteX - Onechanbara: Bikini Samurai Squad", nullptr,
-                 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
-    ImGui::SetWindowFontScale(s_);
+    ImGui::SetNextWindowSize({std::min(io.DisplaySize.x - 40, 860.f * s_), 0});
+    ImGui::SetNextWindowSizeConstraints({0, 0}, {FLT_MAX, io.DisplaySize.y - 40});  // scrolls if taller
+    ImGui::Begin("OneeVorteX", nullptr,
+                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+                     ImGuiWindowFlags_NoSavedSettings);  // height 0: fits the content
     const bool busy = game_job_.busy || dlc_job_.busy;
+    DrawHeader();
     DrawGameData(busy);
-    ImGui::Separator();
     DrawDlc(busy);
-    ImGui::Separator();
     DrawGraphics();
-    ImGui::Separator();
-    ImGui::BeginDisabled(busy || !game_ready_);
-    if (ImGui::Button("Play", {160 * s_, 0})) Play();
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button("Quit", {160 * s_, 0})) {
-      game_job_.thread.request_stop();
-      dlc_job_.thread.request_stop();
-      choice = false;
-    }
-    if (!error_.empty()) ImGui::TextColored({1, 0.4f, 0.4f, 1}, "%s", error_.c_str());
+    DrawFooter(busy);
     ImGui::End();
+    ImGui::PopFont();
+    ImGui::GetStyle() = saved;
     return !choice;
   }
 
@@ -357,20 +417,60 @@ class LauncherDialog final : public rex::ui::DialogBase {
     return true;
   }
 
+  void DrawHeader() {
+    ImGui::PushFont(bold_, 34 * s_);
+    ImGui::TextColored(kAccent, "OneeVorteX");
+    ImGui::PopFont();
+    ImGui::SameLine();
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 14 * s_);
+    ImGui::TextColored(kDim, "Onechanbara: Bikini Samurai Squad");
+    ImGui::Dummy({0, 2 * s_});
+  }
+
+  void Section(const char* title) {
+    ImGui::Dummy({0, 4 * s_});
+    ImGui::PushFont(bold_, 13 * s_);
+    ImGui::TextColored(kAccent, "%s", title);
+    ImGui::PopFont();
+    ImGui::Separator();
+    ImGui::Dummy({0, 2 * s_});
+  }
+
+  // A coloured dot and a line of text.
+  void Status(const ImVec4& color, const char* text) {
+    const float h = ImGui::GetTextLineHeight();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddCircleFilled({p.x + h * 0.3f, p.y + h * 0.55f}, h * 0.22f,
+                                                ImGui::GetColorU32(color));
+    ImGui::Dummy({h * 0.6f, h});
+    ImGui::SameLine();
+    ImGui::TextColored(color, "%s", text);
+  }
+
+  // The width left for a text field followed by these buttons on the same row.
+  float FieldWidth(std::initializer_list<const char*> buttons) {
+    float w = 0;
+    for (const char* b : buttons)
+      w += ImGui::CalcTextSize(b, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2 +
+           ImGui::GetStyle().ItemSpacing.x;
+    return ImGui::GetContentRegionAvail().x - w;
+  }
+
   void DrawGameData(bool busy) {
-    ImGui::TextUnformatted("Game data");
+    Section("GAME");
     if (game_ready_)
-      ImGui::TextColored({0.5f, 1, 0.5f, 1}, "Ready: %s", Utf8(game_root_).c_str());
+      Status(kGood, ("Ready: " + Utf8(game_root_)).c_str());
     else
-      ImGui::TextColored({1, 0.8f, 0.3f, 1}, "Not installed. Pick your disc image (.iso).");
+      Status(kWarn, "Not installed: choose your disc image (.iso) and press Install.");
     ImGui::BeginDisabled(busy);
-    ImGui::SetNextItemWidth(560 * s_);
-    ImGui::InputText("##iso", iso_.data(), iso_.size());
+    const char* install = game_ready_ ? "Reinstall" : "Install";
+    ImGui::SetNextItemWidth(FieldWidth({"Browse##iso", install}));
+    ImGui::InputTextWithHint("##iso", "Disc image (.iso)", iso_.data(), iso_.size());
     ImGui::SameLine();
     if (ImGui::Button("Browse##iso"))
       if (auto p = Browse(false)) Copy(iso_, *p);
     ImGui::SameLine();
-    if (ImGui::Button(game_ready_ ? "Reinstall" : "Install")) {
+    if (ImGui::Button(install)) {
       const fs::path iso = PathOf(iso_), dest = ExeDir() / "game";
       game_job_.Start([this, iso, dest](std::stop_token stop, std::string& msg) {
         return InstallGameData(stop, game_job_, *factory_, iso, dest, msg);
@@ -382,10 +482,10 @@ class LauncherDialog final : public rex::ui::DialogBase {
   }
 
   void DrawDlc(bool busy) {
-    ImGui::TextUnformatted("Downloadable content");
+    Section("DOWNLOADABLE CONTENT");
     ImGui::BeginDisabled(busy);
-    ImGui::SetNextItemWidth(560 * s_);
-    ImGui::InputText("##dlc", dlc_.data(), dlc_.size());
+    ImGui::SetNextItemWidth(FieldWidth({"Browse##dlc", "Scan"}));
+    ImGui::InputTextWithHint("##dlc", "Folder with your DLC packages", dlc_.data(), dlc_.size());
     ImGui::SameLine();
     if (ImGui::Button("Browse##dlc"))
       if (auto p = Browse(true)) {
@@ -394,42 +494,88 @@ class LauncherDialog final : public rex::ui::DialogBase {
       }
     ImGui::SameLine();
     if (ImGui::Button("Scan")) Scan();
-    for (const Package& p : packages_) {
-      const char* state = p.installed ? "installed" : p.in_bundle ? "in Single Pack" : "new";
-      ImGui::BulletText("%s  (%s)", p.name.c_str(), state);
+    const float row = ImGui::GetTextLineHeightWithSpacing();
+    const int rows = std::clamp(int(packages_.size()), 1, 5);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {12 * s_, 8 * s_});
+    ImGui::BeginChild("##packages", {0, rows * row + 16 * s_}, ImGuiChildFlags_Borders);
+    if (packages_.empty()) ImGui::TextColored(kDim, "No packages of this game found in that folder.");
+    if (ImGui::BeginTable("##list", 2, ImGuiTableFlags_SizingStretchProp)) {
+      ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch);
+      ImGui::TableSetupColumn("state", ImGuiTableColumnFlags_WidthFixed);
+      for (const Package& p : packages_) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(p.name.c_str());
+        ImGui::TableNextColumn();
+        if (p.installed) ImGui::TextColored(kGood, "Installed");
+        else if (p.in_bundle) ImGui::TextColored(kDim, "In Single Pack");
+        else ImGui::TextColored(kWarn, "New");
+      }
+      ImGui::EndTable();
     }
-    if (packages_.empty()) ImGui::TextDisabled("No packages found for this game.");
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
     const bool any_new = std::ranges::any_of(packages_, [](const Package& p) {
       return !p.installed && !p.in_bundle;
     });
-    ImGui::BeginDisabled(!any_new);
-    if (ImGui::Button("Install DLC")) InstallDlc();
-    ImGui::EndDisabled();
+    if (any_new && ImGui::Button("Install DLC")) InstallDlc();
     ImGui::EndDisabled();
     DrawJob(dlc_job_);
   }
 
   void DrawGraphics() {
-    ImGui::TextUnformatted("Graphics");
-    ImGui::TextUnformatted("Resolution");
+    if (!ImGui::BeginTable("##options", 2, ImGuiTableFlags_SizingStretchSame)) return;
+    ImGui::TableNextColumn();
+    Section("GRAPHICS");
+    static constexpr const char* kLabels[] = {"720p", "1440p", "4K"};
     for (int s = 1; s <= 3; ++s) {
-      ImGui::SameLine();
-      static constexpr const char* kLabels[] = {"", "720p", "1440p", "2160p (4K)"};
-      ImGui::RadioButton(kLabels[s], &scale_, s);
+      if (s > 1) ImGui::SameLine();
+      ImGui::RadioButton(kLabels[s - 1], &scale_, s);
     }
-    ImGui::TextDisabled("1440p runs best in big fights; 4K also sharpens distant textures.");
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextColored(kDim, "1440p runs best in big fights; 4K also sharpens distant textures.");
+    ImGui::PopTextWrapPos();
     static constexpr const char* kAniso[] = {"Game default", "Off", "1x", "2x", "4x", "8x", "16x"};
     int aniso_index = aniso_ + 1;
-    ImGui::SetNextItemWidth(200 * s_);
+    ImGui::SetNextItemWidth(150 * s_);
     if (ImGui::Combo("Texture filtering", &aniso_index, kAniso, IM_ARRAYSIZE(kAniso)))
       aniso_ = aniso_index - 1;
-    ImGui::Checkbox("Generate missing mipmaps (less shimmer in the distance)", &mips_);
-    ImGui::Checkbox("Depth of field (distance blur)", &dof_);
-    ImGui::Checkbox("VSync", &vsync_);
-    ImGui::SameLine();
+    ImGui::Checkbox("Generate missing mipmaps", &mips_);
+    ImGui::SetItemTooltip("Less shimmer on distant surfaces.");
+    ImGui::Checkbox("Depth of field", &dof_);
+    ImGui::SetItemTooltip("The game's distance blur.");
+    ImGui::TableNextColumn();
+    Section("DISPLAY AND INPUT");
     ImGui::Checkbox("Fullscreen", &fullscreen_);
+    ImGui::Checkbox("VSync", &vsync_);
     ImGui::Checkbox("Proportional text spacing", &spacing_);
+    ImGui::SetItemTooltip("Spaces letters by their width; off keeps the console's even spacing.");
     ImGui::Checkbox("Keyboard as controller", &keyboard_);
+    ImGui::Checkbox("Show this launcher at startup", &show_launcher_);
+    ImGui::SetItemTooltip("Off: the game starts directly. Hold Shift while starting it to see this again.");
+    ImGui::EndTable();
+  }
+
+  void DrawFooter(bool busy) {
+    ImGui::Dummy({0, 8 * s_});
+    if (!error_.empty()) ImGui::TextColored(kBad, "%s", error_.c_str());
+    const ImVec2 size{170 * s_, 40 * s_};
+    if (ImGui::Button("Quit", size)) {
+      game_job_.thread.request_stop();
+      dlc_job_.thread.request_stop();
+      choice = false;
+    }
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - size.x);
+    ImGui::BeginDisabled(busy || !game_ready_);
+    ImGui::PushStyleColor(ImGuiCol_Button, kAccent);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kAccentHover);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, kAccent);
+    ImGui::PushFont(bold_, 18 * s_);
+    if (ImGui::Button("PLAY", size)) Play();
+    ImGui::PopFont();
+    ImGui::PopStyleColor(3);
+    ImGui::EndDisabled();
   }
 
   static void DrawJob(Job& job) {
@@ -520,6 +666,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
         !Set("ui.fullscreen", fullscreen_ ? "true" : "false") ||
         !Set("onechanbara.proportional_text", spacing_ ? "true" : "false") ||
         !Set("onechanbara.depth_of_field", dof_ ? "true" : "false") ||
+        !Set("onechanbara.show_launcher", show_launcher_ ? "true" : "false") ||
         !Set("hid.mnk_mode", keyboard_ ? "true" : "false") || !SaveConfig())
       return;
     if (!settings_.GetRestartPending().empty()) {
@@ -539,9 +686,12 @@ class LauncherDialog final : public rex::ui::DialogBase {
   Job game_job_, dlc_job_;
   int scale_ = 2, aniso_ = 5;
   bool mips_ = true, vsync_ = true, fullscreen_ = true, spacing_ = true, dof_ = true,
-       keyboard_ = false;
+       keyboard_ = false, show_launcher_ = true;
   std::string error_;
   float s_ = 1;
+  ImFont* regular_ = nullptr;
+  ImFont* bold_ = nullptr;
+  bool fonts_loaded_ = false;
 };
 
 }  // namespace

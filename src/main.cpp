@@ -7,7 +7,11 @@
 #include <rex/app/title_app.h>
 #include <rex/kernel/heap.h>
 #include <rex/kernel/title_runtime.h>
+#include <rex/platform.h>
 #include <rex/settings_registry.h>
+#if REX_PLATFORM_WIN32
+#include <windows.h>  // GetAsyncKeyState
+#endif
 
 #include "generated/default/onechanbara_init.h"
 #include "launcher.h"
@@ -17,7 +21,7 @@ class OnechanbaraApp : public rex::app::TitleApp {
  public:
   OnechanbaraApp() : TitleApp("onechanbara", kPPCImageConfig) {}
 
-  bool skip_launcher = false;
+  bool skip_launcher = false, force_launcher = false;
 
  protected:
   // Defaults for a fresh folder with no config file; onechanbara.toml overrides each one.
@@ -63,18 +67,26 @@ class OnechanbaraApp : public rex::app::TitleApp {
 
   rex::Result<void> OnAction(const rex::CLIActionHit& hit) override {
     if (hit.action.name == "play") skip_launcher = true;
+    if (hit.action.name == "launcher") force_launcher = true;
     return {};
   }
 
  private:
   rex::SettingsRegistry* settings_ = nullptr;
-  static constexpr std::array<rex::CLIAction, 1> kActions = {
-      REX_CLI_ACTION(play, "Skips the launcher and starts the game.")};
+  static constexpr std::array<rex::CLIAction, 2> kActions = {
+      REX_CLI_ACTION(play, "Skips the launcher and starts the game."),
+      REX_CLI_ACTION(launcher, "Opens the launcher even when it is turned off.")};
 };
 
 int OnechanbaraMain(OnechanbaraApp& app, const rex::CLIArgList& args) {
   if (app.Init(args) && !rex::app::IsShutdownRequested()) {
-    if (app.skip_launcher || onechanbara::RunLauncher(app)) {
+    // onechanbara.show_launcher off skips it too, unless --launcher or Shift held at startup.
+    bool show = !app.skip_launcher && onechanbara::Settings().show_launcher.Get();
+#if REX_PLATFORM_WIN32
+    show |= (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+#endif
+    show |= app.force_launcher;
+    if (!show || onechanbara::RunLauncher(app)) {
       if (app.LaunchTitle()) app.Run();
     } else if (!rex::app::IsShutdownRequested()) {
       rex::app::RequestShutdown(0);

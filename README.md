@@ -113,16 +113,18 @@ so when it's there the individual packs are skipped (installing both lists each 
 
 | Option | |
 |---|---|
-| Render | Internal resolution: 720p (original), 1440p or 2160p. With fullscreen the picture is scaled to your screen, so 1440p also looks sharper on a 1080p monitor. |
+| Resolution | Internal resolution: 720p (original), 1440p or 2160p. With fullscreen the picture is scaled to your screen, so 1440p also looks sharper on a 1080p monitor. |
 | Texture filtering | Anisotropic filtering, or the game's own. |
 | Generate missing mipmaps | Removes the shimmer on distant textures the game ships without mipmaps. |
 | Depth of field | The game's distance blur; off gives a sharp picture. |
 | Proportional text spacing | Spaces letters by their width; off keeps the console's even spacing. |
 | Keyboard as controller | Play with the keyboard (see *Keyboard controls*). |
 | VSync, Fullscreen | |
+| Game launcher at startup | Off: `onechanbara.exe` starts the game directly. Hold **Shift** while starting it, or run it with `--launcher`, to see the launcher again. |
 
 Press **Play**. The options are saved to `onechanbara.toml` next to the game when you press Play or
-finish the setup. **Game launcher** opens the game's own launcher with the same options.
+finish the setup. **Game launcher** opens the game's own launcher with the same options. **Desktop shortcut**
+puts an OneeVorteX icon on your desktop that starts the game.
 
 ### Keyboard controls
 

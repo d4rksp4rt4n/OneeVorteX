@@ -1,0 +1,2 @@
+// The game exe's icon, the same as the setup's; SDL also takes the window icon from it.
+1 ICON "../setup/art/icon.ico"
