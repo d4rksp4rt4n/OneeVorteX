@@ -192,6 +192,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `0002` decodes Xenos float16 vertex data with its extended range, which fixes the sky missing in stage 12.
   - `0003` adds `gpu.xenos.tiled_depth_resolve_fix`, which gives the depth-of-field mask the real scene depth. It removes the white haze that water splashes left above characters and the shadow seam near the ground (Xenia shows the same glitch). The port reserves 8 MiB of guest memory at launch for it.
   - `0004` adds `gpu.xenos.skip_pixel_shaders`, which skips the draws of the given guest pixel shaders, to turn an effect off.
+  - `0005` logs an invalid resolve sample selection once instead of on every resolve; the game does it about 1600 times a second in some scenes.
 
 - **`config/onechanbara.toml`**: Provides the default PC configuration:
   - 3x internal rendering resolution (2160p).
