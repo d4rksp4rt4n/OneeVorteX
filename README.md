@@ -43,11 +43,10 @@ performance optimizations, and PC-specific quality-of-life features.
 
 ## Requirements
 
-- Windows 10 or 11, 64-bit, with about 20 GB free.
+- Windows 10 or 11, 64-bit, with about 22 GB free.
 - Your own disc of the game as an image (`.iso`), or its files already extracted (`default.xex` and `Media\`).
 - Optional: your DLC packages.
-- Visual Studio 2026 (any edition, or Build Tools) with *Desktop development with C++* and
-  *C++ Clang Compiler for Windows*, and Git. The setup can install these for you.
+- The build tools. The setup downloads a portable set for you: no Visual Studio is needed.
 
 ## Setup
 
@@ -69,6 +68,7 @@ in that folder:
 D:\OneeVorteX\
   OneeVorteXSetup.exe
   OneeVorteX\          this source; the game is built in out\build\win-amd64\RelWithDebInfo\
+  tools\toolchain\     the build tools
   tools\rexglue-src\   the ReXGlue SDK
   default.xex, Media\  the game files, extracted from your disc
 ```
@@ -78,9 +78,17 @@ game files next to it instead.
 
 ### 3. Install the build tools
 
-If *Build tools* doesn't show a green check, press **Install tools**. It installs Git and Visual Studio
-Build Tools 2026 with the C++ tools and Clang through winget; Windows asks you to allow it, and it
-takes a while. If you already have Visual Studio 2026, it only adds the missing components.
+If *Build tools* doesn't show a green check, press **Install tools**. It downloads a portable toolchain
+(about 1.6 GB, 1.4 GB on disk) into `tools\toolchain`, without administrator rights and without
+touching the rest of your system:
+
+- LLVM 22 (Clang and lld), CMake, Ninja, Python and MinGit;
+- the MSVC C++ runtime libraries and Windows SDK, fetched from Microsoft with
+  [xwin](https://github.com/Jake-Shadle/xwin). They come under
+  [Microsoft's license](https://go.microsoft.com/fwlink/?LinkId=2086102), which the setup asks you to accept first.
+
+If your PC lacks a recent Visual C++ runtime, which the game needs, it installs that too, and Windows
+asks you to allow it.
 
 ### 4. Set up and build
 
@@ -152,11 +160,13 @@ changed.
 From PowerShell, in this repository:
 
 ```powershell
+.\get-toolchain.ps1 -AcceptMicrosoftLicense   # first time: the portable toolchain into ..\tools\toolchain
 .\build-sdk.ps1                 # first time: clones ReXGlue v0.13.1 into ..\tools\rexglue-src, applies patches\, builds it
-.\build.ps1 relwithdebinfo      # generates the C++ from ..\default.xex and builds out\build\win-amd64\RelWithDebInfo
+.\build.ps1                     # generates the C++ from ..\default.xex and builds out\build\win-amd64\RelWithDebInfo
 ```
 
-The scripts find Visual Studio with vswhere. Then copy `config\onechanbara.toml` next to
+Without `..\tools\toolchain`, the scripts use Visual Studio 2026 with the C++ tools and Clang instead
+(found with vswhere). Then copy `config\onechanbara.toml` next to
 `onechanbara.exe` and set `game_root` to your game folder.
 
 ## What the port changes

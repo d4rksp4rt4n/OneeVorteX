@@ -1,7 +1,7 @@
 // OneeVorteX setup: builds the port on the player's own PC, from their own disc. The port can't be
 // shared as an exe (the recompiled code is a translation of the game), so this sets up what the
-// build needs and runs it: Git and Visual Studio 2026 with the C++ tools and Clang (installed with
-// winget when missing), the OneeVorteX source, the patched ReXGlue SDK (build-sdk.ps1), the game
+// build needs and runs it: a portable toolchain (get-toolchain.ps1, built in) and the Visual C++
+// runtime, the OneeVorteX source, the patched ReXGlue SDK (build-sdk.ps1), the game
 // files from the disc image (rexglue vfs dump), the game build (build.ps1) and the options in
 // onechanbara.toml. Built by build.bat with the .NET Framework 4 C# compiler that ships with Windows.
 using System;
@@ -11,6 +11,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -73,9 +74,7 @@ class Setup : Form
     const string RepoUrl = "https://github.com/d4rksp4rt4n/OneeVorteX.git";
     // SHA-1 of the supported default.xex after its header (the header differs between dumps).
     const string XexImageSha1 = "CB2CED07372D5F55745F4666B7D5F073B2A948ED";
-    static readonly string[] VsComponents = {
-        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "Microsoft.VisualStudio.Component.VC.Llvm.Clang",
-        "Microsoft.VisualStudio.Component.VC.CMake.Project", "Microsoft.VisualStudio.Component.Windows11SDK.26100" };
+    const string MsLicense = "https://go.microsoft.com/fwlink/?LinkId=2086102";
     const long NeededBytes = 20L << 30;  // disc files, SDK and game builds
 
     public static readonly Color Bg = Color.FromArgb(24, 20, 27), Card = Color.FromArgb(36, 31, 40),
@@ -86,6 +85,7 @@ class Setup : Form
     // Run from the source's setup folder, the root is the folder above the source.
     string root, repo;
     readonly bool inRepo;
+    string Toolchain { get { return Path.Combine(root, @"tools\toolchain"); } }
     string Sdk { get { return Path.Combine(root, @"tools\rexglue-src\out\install\win-amd64\bin\rexglue.exe"); } }
     string Xex { get { return Path.Combine(root, "default.xex"); } }
     string Media { get { return Path.Combine(root, "Media"); } }
@@ -319,27 +319,30 @@ class Setup : Form
         }
         return null;
     }
-    static string Git()
+    // The toolchain's Git, or one that is installed.
+    string Git()
     {
+        string own = Path.Combine(Toolchain, @"git\cmd\git.exe");
+        if (File.Exists(own)) return own;
         string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         return FindOnPath("git.exe", Path.Combine(pf, @"Git\cmd"));
     }
-    static string VsWhere()
+    // get-toolchain.ps1 marks each part it finished.
+    bool ToolchainReady()
     {
-        string p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft Visual Studio\Installer\vswhere.exe");
-        return File.Exists(p) ? p : null;
+        return new[] { "llvm", "xwin", "cmake", "ninja", "git", "python", "msvc" }.All(d => File.Exists(Path.Combine(Toolchain, d, ".done")));
     }
-    // The newest Visual Studio 2026 or later, with every component the build needs when `complete`.
-    static string FindVs(bool complete)
+    // The game needs the Visual C++ runtime at least as new as the one it's built with.
+    static bool RuntimeReady()
     {
-        string vw = VsWhere();
-        if (vw == null) return null;
-        string args = "-latest -products * -version [18.0, -property installationPath";
-        if (complete) args += " -requires " + string.Join(" ", VsComponents);
-        string output;
-        if (RunCapture(vw, args, out output) != 0) return null;
-        string path = output.Split('\n').Select(s => s.Trim()).FirstOrDefault(s => s.Length > 0);
-        return path != null && Directory.Exists(path) ? path : null;
+        try
+        {
+            string dll = Path.Combine(Environment.SystemDirectory, "msvcp140_atomic_wait.dll");
+            if (!File.Exists(dll)) return false;
+            var v = FileVersionInfo.GetVersionInfo(dll);
+            return v.FileMajorPart > 14 || v.FileMajorPart == 14 && v.FileMinorPart >= 52;
+        }
+        catch { return false; }
     }
 
     bool GameReady() { return File.Exists(Xex) && Directory.Exists(Media) && XexSupported(Xex); }
@@ -360,9 +363,9 @@ class Setup : Form
     // Updates the checklist and buttons (UI thread).
     void Refresh2()
     {
-        bool git = Git() != null, vs = FindVs(true) != null;
-        Mark(tools, git && vs, git && vs ? "Git and Visual Studio 2026 with C++ and Clang are installed"
-             : "Missing: " + string.Join(", ", new[] { git ? null : "Git", vs ? null : "Visual Studio 2026 with C++ and Clang" }.Where(s => s != null)));
+        bool tc = ToolchainReady(), rt = RuntimeReady(), tools_ok = tc && rt;
+        Mark(tools, tools_ok, tools_ok ? "Build tools ready (" + Toolchain + ")"
+             : "Missing: " + string.Join(", ", new[] { tc ? null : "build tools (about 1.6 GB, no administrator rights)", rt ? null : "Visual C++ runtime" }.Where(s => s != null)));
         bool game_ok = GameReady();
         Mark(game, game_ok, game_ok ? "Game files ready (" + root + @"\default.xex, Media)"
              : "Game files: choose your disc image above; it is checked and extracted when you set up");
@@ -372,7 +375,7 @@ class Setup : Form
         Mark(sdk, sdk_ok, sdk_ok ? "ReXGlue SDK built" : "ReXGlue SDK: built when you set up (first time, about 10 minutes)");
         bool built = File.Exists(GameExe);
         Mark(build, built, built ? "Game built: " + GameExe : "Game: built when you set up (first time, 10 to 30 minutes)");
-        installTools.Enabled = !busy && !(git && vs);
+        installTools.Enabled = !busy && !tools_ok;
         runSetup.Enabled = !busy;
         play.Enabled = gameLauncher.Enabled = !busy && built && game_ok;
         browseRoot.Enabled = !busy && !inRepo;
@@ -405,17 +408,6 @@ class Setup : Form
         });
         t.IsBackground = true;
         t.Start();
-    }
-
-    static int RunCapture(string file, string args, out string output)
-    {
-        var psi = new ProcessStartInfo(file, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
-        using (var p = Process.Start(psi))
-        {
-            output = p.StandardOutput.ReadToEnd();
-            p.WaitForExit();
-            return p.ExitCode;
-        }
     }
 
     // Runs a console program, its output going to the log; returns its exit code.
@@ -461,36 +453,35 @@ class Setup : Form
     // ---- steps ----
     bool InstallTools()
     {
-        if (FindOnPath("winget.exe", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps")) == null)
+        if (!ToolchainReady())
         {
-            Log("winget isn't available. Install \"App Installer\" from the Microsoft Store, or install Git and Visual Studio Build Tools 2026 yourself.");
-            return false;
+            bool accepted = false;
+            Invoke(new Action(() => accepted = MessageBox.Show(this,
+                "The build tools include Microsoft's C++ runtime libraries and Windows SDK, which are downloaded from Microsoft " +
+                "and come under its license:\n\n" + MsLicense + "\n\nDo you accept it?", "Microsoft license",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes));
+            if (!accepted) { Log("The build tools need Microsoft's license accepted."); return false; }
+            // The script that fetches the toolchain is built into the setup; from <root>\tools it fills <root>\tools\toolchain.
+            string script = Path.Combine(root, @"tools\get-toolchain.ps1");
+            Directory.CreateDirectory(Path.GetDirectoryName(script));
+            using (var st = typeof(Setup).Assembly.GetManifestResourceStream("get-toolchain.ps1"))
+            using (var f = File.Create(script)) st.CopyTo(f);
+            Log("Downloading the build tools (about 1.6 GB)...");
+            if (Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\" -AcceptMicrosoftLicense", root) != 0 || !ToolchainReady())
+                return false;
         }
-        const string Agree = " --exact --source winget --accept-package-agreements --accept-source-agreements";
-        if (Git() == null)
+        if (!RuntimeReady())
         {
-            Log("Installing Git...");
-            if (Run("winget", "install --id Git.Git" + Agree, root) != 0 && Git() == null) return false;
-        }
-        if (FindVs(true) == null)
-        {
-            string adds = string.Join(" ", VsComponents.Select(c => "--add " + c));
-            string existing = FindVs(false);
-            if (existing != null)
+            Log("Installing the Visual C++ runtime...");
+            string redist = Path.Combine(Path.GetTempPath(), "vc_redist.x64.exe");
+            try
             {
-                Log("Adding the C++ tools and Clang to " + existing + "...");
-                string installer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft Visual Studio\Installer\setup.exe");
-                int code = RunElevated(installer, "modify --installPath \"" + existing + "\" " + adds + " --passive --norestart");
-                if (code != 0 && code != 3010) { Log("The Visual Studio Installer stopped (" + code + ")."); return false; }
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                using (var w = new WebClient()) w.DownloadFile("https://aka.ms/vc14/vc_redist.x64.exe", redist);
             }
-            else
-            {
-                Log("Installing Visual Studio Build Tools 2026 (several GB, it takes a while)...");
-                int code = Run("winget", "install --id Microsoft.VisualStudio.BuildTools" + Agree +
-                               " --override \"--wait --passive --norestart --add Microsoft.VisualStudio.Workload.VCTools " + adds + "\"", root);
-                if (code != 0 && FindVs(true) == null) { Log("winget stopped (" + code + ")."); return false; }
-            }
-            if (FindVs(true) == null) { Log("Visual Studio still lacks a component; a restart of Windows may be needed."); return false; }
+            catch (Exception e) { Log("Couldn't download it: " + e.Message); return false; }
+            int code = RunElevated(redist, "/install /passive /norestart");
+            if (code != 0 && code != 3010 && code != 1638) { Log("The Visual C++ runtime installer stopped (" + code + ")."); return false; }
         }
         Log("Build tools are ready.");
         return true;
@@ -498,7 +489,7 @@ class Setup : Form
 
     bool SetUp()
     {
-        if (Git() == null || FindVs(true) == null) { Log("Install the build tools first (Install tools)."); return false; }
+        if (!ToolchainReady() || !RuntimeReady()) { Log("Install the build tools first (Install tools)."); return false; }
         Directory.CreateDirectory(root);
         var drive = new DriveInfo(Path.GetPathRoot(root));
         if (!File.Exists(GameExe) && drive.AvailableFreeSpace < NeededBytes)
