@@ -55,7 +55,7 @@ never downloaded or shared: everything that comes from the disc stays on your ma
 
 ### 1. Get the setup
 
-- Download `OneeVorteXSetup.exe` from the Releases page, **or**
+- Download `OneeVorteXSetup_v1.2.zip` from the [Releases page](https://github.com/d4rksp4rt4n/OneeVorteX/releases) and extract `OneeVorteXSetup.exe`, **or**
 - build it from this repository: run `setup\build.bat`. It uses the C# compiler that comes with
   Windows, so no .NET SDK or Visual Studio is needed for this step.
 
