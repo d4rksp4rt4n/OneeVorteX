@@ -134,7 +134,8 @@ class Setup : Form
     readonly TextBox rootBox = new TextBox(), isoBox = new TextBox(), log = new TextBox();
     readonly Label tools = new Label(), source = new Label(), sdk = new Label(), game = new Label(), build = new Label();
     readonly RadioButton[] scale = { new RadioButton(), new RadioButton(), new RadioButton() };
-    readonly ComboBox filter = new ComboBox();
+    readonly ComboBox filter = new ComboBox(), upscale = new ComboBox(), sharp = new ComboBox(), aa = new ComboBox();
+    int fsrSharp = 90, casSharp = 0;  // percent; the combo shows the one of the chosen upscaler
     readonly Toggle mips = new Toggle(), vsync = new Toggle(), fullscreen = new Toggle(), spacing = new Toggle(), keyboard = new Toggle(), dof = new Toggle(), launcher = new Toggle();
     readonly TextBox dlcBox = new TextBox();
     readonly ListBox dlcList = new ListBox();
@@ -234,20 +235,33 @@ class Setup : Form
         // ---- Graphics ----
         NewPage("Graphics");
         y = Section("Graphics", M, 14, CW);
-        filter.DropDownStyle = ComboBoxStyle.DropDownList; filter.FlatStyle = FlatStyle.Flat;
-        filter.BackColor = Card; filter.ForeColor = Fg;
-        filter.DrawMode = DrawMode.OwnerDrawFixed;  // the system draws a white box otherwise
-        filter.DrawItem += (s, e) =>
-        {
-            if (e.Index < 0) return;
-            bool hot = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
-            using (var b = new SolidBrush(hot ? Color.FromArgb(52, 46, 58) : Card)) e.Graphics.FillRectangle(b, e.Bounds);
-            TextRenderer.DrawText(e.Graphics, filter.Items[e.Index].ToString(), filter.Font, e.Bounds, Fg,
-                                  TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
-        };
-        filter.Items.AddRange(new object[] { "Game default", "Off", "1x", "2x", "4x", "8x", "16x" });
+        DarkCombo(filter, new object[] { "Game default", "Off", "1x", "2x", "4x", "8x", "16x" });
         Place(filter, M, y, 130);
         Note("texture filtering (sharper textures at an angle)", y + 3, M + 140);
+        y += 34;
+        DarkCombo(upscale, new object[] { "Bilinear", "AMD FSR 1", "AMD CAS" });
+        Place(upscale, M, y, 130);
+        Note("upscaling to your screen: FSR 1 keeps edges sharp, so 720p looks close to native", y + 3, M + 140);
+        y += 34;
+        var steps = new object[11];
+        for (int i = 0; i <= 10; i++) steps[i] = (i * 10) + "%";
+        DarkCombo(sharp, steps);
+        Place(sharp, M, y, 130);
+        Note("sharpness of FSR 1 (AMD's default is 90%) or CAS", y + 3, M + 140);
+        upscale.SelectedIndexChanged += (s, e) =>
+        {
+            sharp.Enabled = upscale.SelectedIndex > 0;
+            sharp.SelectedIndex = (upscale.SelectedIndex == 2 ? casSharp : fsrSharp) / 10;
+        };
+        sharp.SelectedIndexChanged += (s, e) =>
+        {
+            if (upscale.SelectedIndex == 1) fsrSharp = sharp.SelectedIndex * 10;
+            else if (upscale.SelectedIndex == 2) casSharp = sharp.SelectedIndex * 10;
+        };
+        y += 34;
+        DarkCombo(aa, new object[] { "Off", "FXAA", "FXAA extreme" });
+        Place(aa, M, y, 130);
+        Note("anti-aliasing: smooths jagged edges before upscaling", y + 3, M + 140);
         y += 38;
         mips.Text = "Generate missing mipmaps"; Place(mips, M, y, 240);
         Note("less shimmer on distant textures", y + 4, M + 250); y += 30;
@@ -403,6 +417,21 @@ class Setup : Form
         if (t != null && !t.Multiline) { t.BackColor = Card; t.ForeColor = Fg; t.BorderStyle = BorderStyle.FixedSingle; }
         if (c is Toggle) c.ForeColor = Fg;
         page.Controls.Add(c);
+    }
+    static void DarkCombo(ComboBox c, object[] items)
+    {
+        c.DropDownStyle = ComboBoxStyle.DropDownList; c.FlatStyle = FlatStyle.Flat;
+        c.BackColor = Card; c.ForeColor = Fg;
+        c.DrawMode = DrawMode.OwnerDrawFixed;  // the system draws a white box otherwise
+        c.DrawItem += (s, e) =>
+        {
+            if (e.Index < 0) return;
+            bool hot = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
+            using (var b = new SolidBrush(hot ? Color.FromArgb(52, 46, 58) : Card)) e.Graphics.FillRectangle(b, e.Bounds);
+            TextRenderer.DrawText(e.Graphics, c.Items[e.Index].ToString(), c.Font, e.Bounds, Fg,
+                                  TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+        };
+        c.Items.AddRange(items);
     }
     void Link(LinkLabel l, int x, int y)
     {
@@ -870,6 +899,16 @@ class Setup : Form
         scale[Math.Max(1, Math.Min(3, s)) - 1].Checked = true;
         filter.SelectedIndex = Math.Max(-1, Math.Min(5, a)) + 1;
         mips.Checked = Get(lines, "gpu.xenos", "generate_missing_mips") != "false";
+        string fx = Get(lines, "gpu.xenos", "present_effect");
+        int v;
+        if (int.TryParse(Get(lines, "gpu.xenos", "present_fsr_sharpness_reduction"), out v))
+            fsrSharp = (100 - Math.Min(200, Math.Max(0, v)) / 2 + 5) / 10 * 10;
+        if (int.TryParse(Get(lines, "gpu.xenos", "present_cas_sharpness"), out v))
+            casSharp = (Math.Min(100, Math.Max(0, v)) + 5) / 10 * 10;
+        upscale.SelectedIndex = -1;  // so the sharpness combo always follows the next line
+        upscale.SelectedIndex = fx == "fsr" ? 1 : fx == "cas" ? 2 : 0;
+        string fxaa = Get(lines, "gpu.xenos", "swap_post_effect");
+        aa.SelectedIndex = fxaa == "fxaa" ? 1 : fxaa == "fxaa_extreme" ? 2 : 0;
         vsync.Checked = Get(lines, "gpu", "vsync") != "false";
         fullscreen.Checked = Get(lines, "ui", "fullscreen") != "false";
         spacing.Checked = Get(lines, "onechanbara", "proportional_text") != "false";
@@ -892,6 +931,10 @@ class Setup : Form
             Set(lines, "gpu", "anisotropic_override", (filter.SelectedIndex - 1).ToString());
             Set(lines, "gpu", "vsync", vsync.Checked ? "true" : "false");
             Set(lines, "gpu.xenos", "generate_missing_mips", mips.Checked ? "true" : "false");
+            Set(lines, "gpu.xenos", "present_effect", "'" + new[] { "bilinear", "fsr", "cas" }[Math.Max(0, upscale.SelectedIndex)] + "'");
+            Set(lines, "gpu.xenos", "present_fsr_sharpness_reduction", ((100 - fsrSharp) * 2).ToString());
+            Set(lines, "gpu.xenos", "present_cas_sharpness", casSharp.ToString());
+            Set(lines, "gpu.xenos", "swap_post_effect", "'" + new[] { "none", "fxaa", "fxaa_extreme" }[Math.Max(0, aa.SelectedIndex)] + "'");
             Set(lines, "ui", "fullscreen", fullscreen.Checked ? "true" : "false");
             Set(lines, "onechanbara", "proportional_text", spacing.Checked ? "true" : "false");
             Set(lines, "hid", "mnk_mode", keyboard.Checked ? "true" : "false");

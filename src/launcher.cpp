@@ -313,6 +313,8 @@ void ApplyTheme(ImGuiStyle& st, float scale) {
   c[ImGuiCol_HeaderHovered] = kCardHover;
   c[ImGuiCol_HeaderActive] = kLine;
   c[ImGuiCol_CheckMark] = kAccent;
+  c[ImGuiCol_SliderGrab] = kAccent;
+  c[ImGuiCol_SliderGrabActive] = kAccentHover;
   c[ImGuiCol_PlotHistogram] = kAccent;
   c[ImGuiCol_TextSelectedBg] = Rgb(196, 30, 46, 0.45f);
   c[ImGuiCol_ScrollbarBg] = kCard;
@@ -341,6 +343,16 @@ class LauncherDialog final : public rex::ui::DialogBase {
     scale_ = std::clamp(std::atoi(Text("gpu.resolution_scale_x").c_str()), 1, 3);
     aniso_ = std::clamp(std::atoi(Text("gpu.anisotropic_override").c_str()), -1, 5);
     mips_ = Text("gpu.xenos.generate_missing_mips") == "true";
+    {
+      const std::string effect = Text("gpu.xenos.present_effect");
+      upscale_ = effect == "fsr" ? 1 : effect == "cas" ? 2 : 0;
+      const std::string aa = Text("gpu.xenos.swap_post_effect");
+      aa_ = aa == "fxaa" ? 1 : aa == "fxaa_extreme" ? 2 : 0;
+      // FSR sharpness is stored as a reduction in hundredths of a stop, 0 to 200.
+      fsr_sharpness_ = 100 - std::clamp(
+          std::atoi(Text("gpu.xenos.present_fsr_sharpness_reduction").c_str()), 0, 200) / 2;
+      cas_sharpness_ = std::clamp(std::atoi(Text("gpu.xenos.present_cas_sharpness").c_str()), 0, 100);
+    }
     vsync_ = Text("gpu.vsync") == "true";
     fullscreen_ = Text("ui.fullscreen") == "true";
     spacing_ = Text("onechanbara.proportional_text") != "false";
@@ -540,6 +552,23 @@ class LauncherDialog final : public rex::ui::DialogBase {
     ImGui::SetNextItemWidth(150 * s_);
     if (ImGui::Combo("Texture filtering", &aniso_index, kAniso, IM_ARRAYSIZE(kAniso)))
       aniso_ = aniso_index - 1;
+    static constexpr const char* kUpscale[] = {"Bilinear", "AMD FSR 1", "AMD CAS"};
+    ImGui::SetNextItemWidth(150 * s_);
+    ImGui::Combo("Upscaling", &upscale_, kUpscale, IM_ARRAYSIZE(kUpscale));
+    ImGui::SetItemTooltip(
+        "How the picture is scaled to your screen. FSR 1 keeps edges sharp when upscaling, so a "
+        "low resolution such as 720p looks close to native; CAS sharpens. Bilinear is plain.");
+    if (upscale_) {
+      ImGui::SetNextItemWidth(150 * s_);
+      ImGui::SliderInt("Sharpness", upscale_ == 1 ? &fsr_sharpness_ : &cas_sharpness_, 0, 100,
+                       "%d%%", ImGuiSliderFlags_AlwaysClamp);
+      ImGui::SetItemTooltip(upscale_ == 1 ? "FSR sharpening. 90% is AMD's default."
+                                          : "Extra CAS sharpening on top of its own.");
+    }
+    static constexpr const char* kAa[] = {"Off", "FXAA", "FXAA extreme"};
+    ImGui::SetNextItemWidth(150 * s_);
+    ImGui::Combo("Anti-aliasing", &aa_, kAa, IM_ARRAYSIZE(kAa));
+    ImGui::SetItemTooltip("Smooths jagged edges at the game's resolution, before upscaling.");
     ImGui::Checkbox("Generate missing mipmaps", &mips_);
     ImGui::SetItemTooltip("Less shimmer on distant surfaces.");
     ImGui::Checkbox("Depth of field", &dof_);
@@ -662,6 +691,10 @@ class LauncherDialog final : public rex::ui::DialogBase {
     if (!Set("gpu.resolution_scale_x", scale) || !Set("gpu.resolution_scale_y", scale) ||
         !Set("gpu.anisotropic_override", std::to_string(aniso_)) ||
         !Set("gpu.xenos.generate_missing_mips", mips_ ? "true" : "false") ||
+        !Set("gpu.xenos.present_effect", upscale_ == 1 ? "fsr" : upscale_ == 2 ? "cas" : "bilinear") ||
+        !Set("gpu.xenos.present_fsr_sharpness_reduction", std::to_string((100 - fsr_sharpness_) * 2)) ||
+        !Set("gpu.xenos.present_cas_sharpness", std::to_string(cas_sharpness_)) ||
+        !Set("gpu.xenos.swap_post_effect", aa_ == 1 ? "fxaa" : aa_ == 2 ? "fxaa_extreme" : "none") ||
         !Set("gpu.vsync", vsync_ ? "true" : "false") ||
         !Set("ui.fullscreen", fullscreen_ ? "true" : "false") ||
         !Set("onechanbara.proportional_text", spacing_ ? "true" : "false") ||
@@ -684,7 +717,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
   std::array<char, 1024> iso_{}, dlc_{};
   std::vector<Package> packages_;
   Job game_job_, dlc_job_;
-  int scale_ = 2, aniso_ = 5;
+  int scale_ = 2, aniso_ = 5, upscale_ = 0, aa_ = 0, fsr_sharpness_ = 90, cas_sharpness_ = 0;
   bool mips_ = true, vsync_ = true, fullscreen_ = true, spacing_ = true, dof_ = true,
        keyboard_ = false, show_launcher_ = true;
   std::string error_;

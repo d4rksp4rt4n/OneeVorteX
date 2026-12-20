@@ -20,6 +20,9 @@ performance optimizations, and PC-specific quality-of-life features.
   for DXT textures, reducing shimmering and visual noise on distant surfaces.
 - **Higher rendering resolutions:** Supports 1440p and 2160p internal
   resolutions, beyond the original 720p output.
+- **AMD FSR 1 and CAS upscaling:** Upscales the picture to your screen with
+  sharp edges, so the fast 720p mode looks close to native on a 1080p or
+  1440p screen.
 - **Anisotropic filtering:** Supports up to 16x texture filtering for
   improved texture clarity, especially at oblique viewing angles.
 - **Proportional text spacing:** Improves the appearance and readability
@@ -115,6 +118,9 @@ so when it's there the individual packs are skipped (installing both lists each 
 |---|---|
 | Resolution | Internal resolution: 720p (original), 1440p or 2160p. With fullscreen the picture is scaled to your screen, so 1440p also looks sharper on a 1080p monitor. |
 | Texture filtering | Anisotropic filtering, or the game's own. |
+| Upscaling | How the picture is scaled to your screen: Bilinear, AMD FSR 1 or AMD CAS. |
+| Sharpness | Sharpening of FSR 1 (90% is AMD's default) or CAS. |
+| Anti-aliasing | FXAA or FXAA extreme, applied at the game's resolution before upscaling. |
 | Generate missing mipmaps | Removes the shimmer on distant textures the game ships without mipmaps. |
 | Depth of field | The game's distance blur; off gives a sharp picture. |
 | Proportional text spacing | Spaces letters by their width; off keeps the console's even spacing. |
@@ -193,6 +199,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `0003` adds `gpu.xenos.tiled_depth_resolve_fix`, which gives the depth-of-field mask the real scene depth. It removes the white haze that water splashes left above characters and the shadow seam near the ground (Xenia shows the same glitch). The port reserves 8 MiB of guest memory at launch for it.
   - `0004` adds `gpu.xenos.skip_pixel_shaders`, which skips the draws of the given guest pixel shaders, to turn an effect off.
   - `0005` logs an invalid resolve sample selection once instead of on every resolve; the game does it about 1600 times a second in some scenes.
+  - `0006` adds `gpu.xenos.present_effect` (`bilinear`, `cas` or `fsr`), AMD FidelityFX CAS and FSR 1 presentation scaling ported from Xenia, with `present_cas_sharpness` and `present_fsr_sharpness_reduction`. D3D12 only.
 
 - **`config/onechanbara.toml`**: Provides the default PC configuration:
   - 3x internal rendering resolution (2160p).
