@@ -14,6 +14,7 @@ using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -83,9 +84,32 @@ class FlatButton : Button
     }
 }
 
+// A sidebar entry: highlighted with an accent bar while its page is shown.
+class NavButton : Button
+{
+    bool selected, hot;
+    public bool Selected { get { return selected; } set { selected = value; Invalidate(); } }
+    public NavButton()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        Cursor = Cursors.Hand; TabStop = true;
+    }
+    protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hot = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(selected ? Setup.Card : hot ? Color.FromArgb(28, 24, 32) : Setup.SideBg);
+        if (selected) using (var b = new SolidBrush(Setup.Accent)) g.FillRectangle(b, 0, 0, 4, Height);
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(22, 0, Width - 22, Height), selected ? Setup.Fg : Setup.Dim,
+                              TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, new Rectangle(6, 4, Width - 12, Height - 8));
+    }
+}
+
 class Setup : Form
 {
-    public const string Version = "1.2";
+    public const string Version = "1.3";
     const string RepoUrl = "https://github.com/d4rksp4rt4n/OneeVorteX.git";
     // SHA-1 of the supported default.xex after its header (the header differs between dumps).
     const string XexImageSha1 = "CB2CED07372D5F55745F4666B7D5F073B2A948ED";
@@ -115,7 +139,6 @@ class Setup : Form
     readonly TextBox dlcBox = new TextBox();
     readonly ListBox dlcList = new ListBox();
     readonly FlatButton installDlc = new FlatButton();
-    const int HeaderHeight = 176;
     static readonly Image Banner = LoadImage("banner.jpg"), Logo = LoadImage("logo.png");
     readonly FlatButton installTools = new FlatButton(), runSetup = new FlatButton(), play = new FlatButton(), browseRoot = new FlatButton();
     readonly LinkLabel gameLauncher = new LinkLabel(), shortcut = new LinkLabel();
@@ -123,6 +146,16 @@ class Setup : Form
 
     [STAThread]
     static void Main() { Application.EnableVisualStyles(); Application.Run(new Setup()); }
+
+    // Layout: a sidebar of pages on the left, the banner with the page's name on top, the page, and a
+    // bar at the bottom with the latest message, Set up and build, and Play.
+    const int W = 980, H = 620, Side = 210, HeaderH = 150, Bar = 64, PageW = W - Side, PageH = H - HeaderH - Bar, M = 24, CW = PageW - 2 * M;
+    readonly Panel header = new Panel(), sidebar = new Panel(), bar = new Panel();
+    readonly List<Panel> pages = new List<Panel>();
+    readonly List<NavButton> nav = new List<NavButton>();
+    readonly Label statusLine = new Label();
+    Panel page, logPage;
+    string pageTitle = "";
 
     Setup()
     {
@@ -136,51 +169,71 @@ class Setup : Form
         FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(720, 941);
+        ClientSize = new Size(W, H);
 
-        var header = new Panel { Location = Point.Empty, Size = new Size(720, HeaderHeight) };
+        sidebar.SetBounds(0, 0, Side, H); sidebar.BackColor = SideBg;
+        sidebar.Paint += (s, e) => PaintSidebar(e.Graphics);
+        Controls.Add(sidebar);
+        header.SetBounds(Side, 0, PageW, HeaderH);
         header.Paint += (s, e) => PaintHeader(e.Graphics, header.ClientRectangle);
         Controls.Add(header);
-        int y = HeaderHeight + 10;
+        bar.SetBounds(Side, H - Bar, PageW, Bar); bar.BackColor = Bg;
+        bar.Paint += (s, e) => { using (var p = new Pen(Line)) e.Graphics.DrawLine(p, 0, 0, PageW, 0); };
+        Controls.Add(bar);
 
-        y = Section("Folder", 18, y, 684);
-        Place(rootBox, 18, y, 590); rootBox.Text = root; rootBox.ReadOnly = inRepo;
-        Place(browseRoot, 616, y - 1, 86); browseRoot.Text = "Browse..."; Style(browseRoot, false);
-        browseRoot.Click += delegate { PickFolder(); };
-        rootBox.Leave += delegate { SetRoot(rootBox.Text); };
-        y += 28;
-        Note(inRepo ? "Running from the source folder: the game files and tools go next to it."
-                    : "The source, the build tools and the game files go here (about 20 GB).", y);
-        y += 28;
-
-        y = Section("Build tools", 18, y, 684);
-        Place(installTools, 18, y, 130); installTools.Text = "Install tools"; Style(installTools, false);
-        installTools.Click += delegate { Start(InstallTools); };
-        tools.AutoSize = false; tools.Location = new Point(158, y + 4); tools.Size = new Size(544, 22); Controls.Add(tools);
-        y += 38;
-
-        y = Section("Game", 18, y, 684);
-        Place(isoBox, 18, y, 590);
-        var browseIso = new FlatButton(); Place(browseIso, 616, y - 1, 86); browseIso.Text = "Browse..."; Style(browseIso, false);
-        browseIso.Click += delegate { PickIso(); };
-        y += 30;
-        y = Status(game, y);
-        y = Status(source, y);
-        y = Status(sdk, y);
-        y = Status(build, y);
-        y += 4;
-
-        // Options (left) and DLC (right)
-        int top = y, x2 = 372, w2 = 330;
-        y = Section("Options", 18, top, 336);
+        // ---- Play ----
+        NewPage("Play");
+        int y = 14, x2 = M + CW / 2 + 16, w1 = CW / 2 - 16;
+        y = Section("Display", M, y, w1);
         string[] names = { "720p", "1440p", "2160p" };
         for (int i = 0; i < 3; i++)
         {
             scale[i].Text = names[i]; scale[i].AutoSize = true; scale[i].ForeColor = Fg;
-            scale[i].Location = new Point(18 + 76 * i, y); Controls.Add(scale[i]);
+            scale[i].Location = new Point(M + 76 * i, y); page.Controls.Add(scale[i]);
         }
-        Controls.Add(new Label { Text = "resolution", ForeColor = Dim, AutoSize = true, Location = new Point(250, y + 2) });
+        Note("resolution", y + 2, M + 232);
+        y += 26;
+        Note("720p is the original and the fastest.", y);
         y += 30;
+        fullscreen.Text = "Fullscreen"; Place(fullscreen, M, y, w1); y += 27;
+        vsync.Text = "VSync"; Place(vsync, M, y, w1); y += 27;
+        int y2 = Section("Controls and start", x2, 14, w1);
+        keyboard.Text = "Keyboard as controller"; Place(keyboard, x2, y2, w1); y2 += 27;
+        launcher.Text = "Game launcher at startup (Shift shows it)"; Place(launcher, x2, y2, w1); y2 += 40;
+        gameLauncher.Text = "Open the game launcher"; Link(gameLauncher, x2, y2); y2 += 26;
+        gameLauncher.LinkClicked += delegate { Launch("--launcher"); };
+        shortcut.Text = "Desktop shortcut"; Link(shortcut, x2, y2);
+        shortcut.LinkClicked += delegate { MakeShortcut(); };
+
+        // ---- Setup ----
+        NewPage("Setup");
+        y = Section("Folder", M, 14, CW);
+        Place(rootBox, M, y, CW - 102); rootBox.Text = root; rootBox.ReadOnly = inRepo;
+        Place(browseRoot, M + CW - 94, y - 1, 94); browseRoot.Text = "Browse..."; Style(browseRoot, false);
+        browseRoot.Click += delegate { PickFolder(); };
+        rootBox.Leave += delegate { SetRoot(rootBox.Text); };
+        y += 28;
+        Note(inRepo ? "Running from the source folder: the game files and tools go next to it."
+                    : "The source, the build tools and the game files go here (about 22 GB).", y);
+        y += 30;
+        y = Section("Build tools", M, y, CW);
+        Place(installTools, M, y, 130); installTools.Text = "Install tools"; Style(installTools, false);
+        installTools.Click += delegate { Start(InstallTools); };
+        tools.AutoSize = false; tools.Location = new Point(M + 140, y + 4); tools.Size = new Size(CW - 140, 22); page.Controls.Add(tools);
+        y += 40;
+        y = Section("Game", M, y, CW);
+        Place(isoBox, M, y, CW - 102);
+        var browseIso = new FlatButton(); Place(browseIso, M + CW - 94, y - 1, 94); browseIso.Text = "Browse..."; Style(browseIso, false);
+        browseIso.Click += delegate { PickIso(); };
+        y += 32;
+        y = Status(game, y);
+        y = Status(source, y);
+        y = Status(sdk, y);
+        y = Status(build, y);
+
+        // ---- Graphics ----
+        NewPage("Graphics");
+        y = Section("Graphics", M, 14, CW);
         filter.DropDownStyle = ComboBoxStyle.DropDownList; filter.FlatStyle = FlatStyle.Flat;
         filter.BackColor = Card; filter.ForeColor = Fg;
         filter.DrawMode = DrawMode.OwnerDrawFixed;  // the system draws a white box otherwise
@@ -193,50 +246,45 @@ class Setup : Form
                                   TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
         };
         filter.Items.AddRange(new object[] { "Game default", "Off", "1x", "2x", "4x", "8x", "16x" });
-        Place(filter, 18, y, 120);
-        Controls.Add(new Label { Text = "texture filtering", ForeColor = Dim, AutoSize = true, Location = new Point(146, y + 3) });
-        y += 32;
-        mips.Text = "Generate missing mipmaps"; Place(mips, 18, y, 330); y += 27;
-        dof.Text = "Depth of field (distance blur)"; Place(dof, 18, y, 330); y += 27;
-        spacing.Text = "Proportional text spacing"; Place(spacing, 18, y, 330); y += 27;
-        keyboard.Text = "Keyboard as controller"; Place(keyboard, 18, y, 330); y += 27;
-        vsync.Text = "VSync"; Place(vsync, 18, y, 330); y += 27;
-        fullscreen.Text = "Fullscreen"; Place(fullscreen, 18, y, 330); y += 27;
-        launcher.Text = "Game launcher at startup (Shift shows it)"; Place(launcher, 18, y, 330); y += 27;
-        int bottom = y;
+        Place(filter, M, y, 130);
+        Note("texture filtering (sharper textures at an angle)", y + 3, M + 140);
+        y += 38;
+        mips.Text = "Generate missing mipmaps"; Place(mips, M, y, 240);
+        Note("less shimmer on distant textures", y + 4, M + 250); y += 30;
+        dof.Text = "Depth of field"; Place(dof, M, y, 240);
+        Note("the game's distance blur; off gives a sharp picture", y + 4, M + 250); y += 30;
+        spacing.Text = "Proportional text spacing"; Place(spacing, M, y, 240);
+        Note("off keeps the console's even letter spacing", y + 4, M + 250); y += 30;
 
-        y = Section("DLC", x2, top, w2);
-        Place(dlcBox, x2, y, w2 - 94);
-        var browseDlc = new FlatButton(); Place(browseDlc, x2 + w2 - 86, y - 1, 86); browseDlc.Text = "Browse..."; Style(browseDlc, false);
+        // ---- DLC ----
+        NewPage("DLC");
+        y = Section("Downloadable content", M, 14, CW);
+        Place(dlcBox, M, y, CW - 102);
+        var browseDlc = new FlatButton(); Place(browseDlc, M + CW - 94, y - 1, 94); browseDlc.Text = "Browse..."; Style(browseDlc, false);
         browseDlc.Click += delegate { PickDlc(); };
         dlcBox.Leave += delegate { ScanDlc(); };
-        y += 30;
+        y += 32;
         dlcList.BackColor = Card; dlcList.ForeColor = Fg; dlcList.BorderStyle = BorderStyle.None;
         dlcList.IntegralHeight = false; dlcList.SelectionMode = SelectionMode.None;
-        Place(dlcList, x2, y, w2); dlcList.Height = bottom - y - 34;
-        y = bottom - 30;
-        Place(installDlc, x2, y, 120); installDlc.Text = "Install DLC"; Style(installDlc, false);
+        Place(dlcList, M, y, CW); dlcList.Height = PageH - y - 52;
+        Place(installDlc, M, PageH - 40, 130); installDlc.Text = "Install DLC"; Style(installDlc, false);
         installDlc.Click += delegate { Start(InstallDlc); };
-        y = Math.Max(bottom, y + 30) + 12;
 
-        Place(runSetup, 18, y, 160); runSetup.Text = "Set up and build"; Style(runSetup, true); runSetup.Height = 34;
-        runSetup.Click += delegate { Start(SetUp); };
-        Place(play, 186, y, 110); play.Text = "Play"; Style(play, true); play.Height = 34;
-        play.Click += delegate { Play(); };
-        gameLauncher.Text = "Game launcher"; gameLauncher.AutoSize = true; gameLauncher.LinkColor = Fg;
-        gameLauncher.ActiveLinkColor = Accent; gameLauncher.Location = new Point(312, y + 8);
-        gameLauncher.LinkClicked += delegate { Launch("--launcher"); };
-        Controls.Add(gameLauncher);
-        shortcut.Text = "Desktop shortcut"; shortcut.AutoSize = true; shortcut.LinkColor = Fg;
-        shortcut.ActiveLinkColor = Accent; shortcut.Location = new Point(430, y + 8);
-        shortcut.LinkClicked += delegate { MakeShortcut(); };
-        Controls.Add(shortcut);
-        y += 46;
-
+        // ---- Log ----
+        logPage = NewPage("Log");
         log.Multiline = true; log.ReadOnly = true; log.ScrollBars = ScrollBars.Vertical; log.WordWrap = true;
         log.BackColor = Color.FromArgb(16, 13, 18); log.ForeColor = Color.FromArgb(200, 194, 206);
         log.BorderStyle = BorderStyle.None; log.Font = new Font("Consolas", 8.5f);
-        Place(log, 18, y, 684); log.Height = ClientSize.Height - y - 14;
+        Place(log, M, 14, CW); log.Height = PageH - 28;
+
+        // ---- bottom bar ----
+        statusLine.AutoSize = false; statusLine.AutoEllipsis = true; statusLine.ForeColor = Dim;
+        statusLine.SetBounds(M, 22, PageW - M - 330, 22); bar.Controls.Add(statusLine);
+        runSetup.Text = "Set up and build"; Style(runSetup, false); runSetup.SetBounds(PageW - M - 300, 14, 170, 36); bar.Controls.Add(runSetup);
+        runSetup.Click += delegate { Start(SetUp); };
+        play.Text = "PLAY"; Style(play, true); play.Font = new Font("Segoe UI Semibold", 11f);
+        play.SetBounds(PageW - M - 120, 14, 120, 36); bar.Controls.Add(play);
+        play.Click += delegate { Play(); };
 
         try
         {
@@ -248,6 +296,10 @@ class Setup : Form
         ScanDlc();
         LoadOptions();
         Refresh2();
+        bool ready = File.Exists(GameExe) && GameReady();
+        statusLine.Text = ready ? "Ready: press PLAY." : "Not set up yet: see Setup.";
+        ShowPage(pages[ready ? 0 : 1]);
+        CheckUpdates();
         FormClosing += (s, e) =>
         {
             if (busy && MessageBox.Show(this, "A step is still running. Quit anyway?", Text, MessageBoxButtons.YesNo,
@@ -255,20 +307,113 @@ class Setup : Form
         };
     }
 
-    // ---- layout helpers ----
+    // ---- update check: a newer setup release, or new source commits (Set up and build gets them) ----
+    readonly LinkLabel update = new LinkLabel();
+    void CheckUpdates()
+    {
+        update.AutoSize = false; update.SetBounds(16, H - 84, Side - 24, 44); update.Visible = false;
+        update.LinkColor = Accent; update.ActiveLinkColor = Fg; update.BackColor = SideBg;
+        sidebar.Controls.Add(update);
+        var t = new Thread(() =>
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                string release = GitHub("releases/latest");
+                var tag = Regex.Match(release, "\"tag_name\"\\s*:\\s*\"setup-v([0-9.]+)\"");
+                var page = Regex.Match(release, "\"html_url\"\\s*:\\s*\"(https://github.com/[^\"]+/releases/tag/[^\"]+)\"");
+                if (tag.Success && page.Success && new System.Version(tag.Groups[1].Value) > new System.Version(Version))
+                {
+                    string url = page.Groups[1].Value, text = "Setup " + tag.Groups[1].Value + " is out: download it";
+                    BeginInvoke(new Action(() => ShowUpdate(text, url)));
+                    return;
+                }
+                string local = inRepo ? null : LocalHead();
+                if (local == null) return;
+                var remote = Regex.Match(GitHub("commits/main"), "\"sha\"\\s*:\\s*\"([0-9a-f]{40})\"");
+                if (remote.Success && remote.Groups[1].Value != local)
+                    BeginInvoke(new Action(() => ShowUpdate("Game update available: press Set up and build", null)));
+            }
+            catch { }  // offline or rate limited: no notice
+        });
+        t.IsBackground = true;
+        t.Start();
+    }
+    static string GitHub(string path)
+    {
+        using (var w = new WebClient())
+        {
+            w.Headers[HttpRequestHeader.UserAgent] = "OneeVorteX-setup";
+            w.Headers[HttpRequestHeader.Accept] = "application/vnd.github+json";
+            return w.DownloadString("https://api.github.com/repos/d4rksp4rt4n/OneeVorteX/" + path);
+        }
+    }
+    // The source's checked-out commit, read from .git (no Git needed).
+    string LocalHead()
+    {
+        try
+        {
+            string git = Path.Combine(repo, ".git"), head = File.ReadAllText(Path.Combine(git, "HEAD")).Trim();
+            if (!head.StartsWith("ref: ")) return head;
+            string name = head.Substring(5), loose = Path.Combine(git, name.Replace('/', '\\'));
+            if (File.Exists(loose)) return File.ReadAllText(loose).Trim();
+            var packed = File.ReadAllLines(Path.Combine(git, "packed-refs")).FirstOrDefault(l => l.EndsWith(" " + name));
+            return packed == null ? null : packed.Split(' ')[0];
+        }
+        catch { return null; }
+    }
+    void ShowUpdate(string text, string url)
+    {
+        update.Text = text; update.Visible = true;
+        update.LinkClicked += delegate
+        {
+            if (url != null) { try { Process.Start(url); } catch { } }
+            else ShowPage(pages[1]);
+        };
+        if (!busy) statusLine.Text = text + ".";
+    }
+
+    public static readonly Color SideBg = Color.FromArgb(17, 14, 20), Line = Color.FromArgb(60, 50, 64);
+
+    // ---- layout helpers (they add to the page being built) ----
+    Panel NewPage(string name)
+    {
+        page = new Panel { Visible = false, BackColor = Bg };
+        page.SetBounds(Side, HeaderH, PageW, PageH);
+        page.Tag = name;
+        Controls.Add(page); pages.Add(page);
+        var p = page;
+        var n = new NavButton { Text = name };
+        n.SetBounds(0, 124 + 42 * nav.Count, Side, 40);
+        n.Click += delegate { ShowPage(p); };
+        sidebar.Controls.Add(n); nav.Add(n);
+        return page;
+    }
+    void ShowPage(Panel p)
+    {
+        foreach (var q in pages) q.Visible = q == p;
+        for (int i = 0; i < nav.Count; i++) nav[i].Selected = pages[i] == p;
+        pageTitle = (string)p.Tag;
+        header.Invalidate();
+    }
     void Place(Control c, int x, int y, int w)
     {
         c.Location = new Point(x, y); c.Width = w;
         var t = c as TextBox;
         if (t != null && !t.Multiline) { t.BackColor = Card; t.ForeColor = Fg; t.BorderStyle = BorderStyle.FixedSingle; }
         if (c is Toggle) c.ForeColor = Fg;
-        Controls.Add(c);
+        page.Controls.Add(c);
+    }
+    void Link(LinkLabel l, int x, int y)
+    {
+        l.AutoSize = true; l.LinkColor = Fg; l.ActiveLinkColor = Accent; l.DisabledLinkColor = Dim; l.Location = new Point(x, y);
+        page.Controls.Add(l);
     }
     int Section(string name, int x, int y, int w)
     {
-        Controls.Add(new Label { Text = name.ToUpperInvariant(), Font = new Font("Segoe UI Semibold", 9f), ForeColor = Accent,
-                                 AutoSize = true, Location = new Point(x, y) });
-        Controls.Add(new Label { BackColor = Color.FromArgb(60, 50, 64), Location = new Point(x, y + 20), Size = new Size(w, 1) });
+        page.Controls.Add(new Label { Text = name.ToUpperInvariant(), Font = new Font("Segoe UI Semibold", 9f), ForeColor = Accent,
+                                      AutoSize = true, Location = new Point(x, y) });
+        page.Controls.Add(new Label { BackColor = Line, Location = new Point(x, y + 20), Size = new Size(w, 1) });
         return y + 28;
     }
     static Image LoadImage(string name)
@@ -276,7 +421,7 @@ class Setup : Form
         try { using (var st = typeof(Setup).Assembly.GetManifestResourceStream(name)) return st == null ? null : Image.FromStream(st); }
         catch { return null; }
     }
-    // The banner (cropped to the header, its top kept) fading into the window, the logo on its right.
+    // The banner (cropped to the header) fading into the page, the logo on its right, the page's name.
     void PaintHeader(Graphics g, Rectangle r)
     {
         g.Clear(Bg);
@@ -287,23 +432,33 @@ class Setup : Form
             float srcH = r.Height / scale;
             g.DrawImage(Banner, r, new RectangleF(0, (Banner.Height - srcH) * 0.35f, Banner.Width, srcH), GraphicsUnit.Pixel);
         }
-        var fade = new Rectangle(r.X, r.Bottom - 60, r.Width, 61);
+        var fade = new Rectangle(r.X, r.Bottom - 70, r.Width, 71);
         using (var b = new System.Drawing.Drawing2D.LinearGradientBrush(fade, Color.FromArgb(0, Bg), Bg, 90f)) g.FillRectangle(b, fade);
         if (Logo != null)
         {
             int h = r.Height + 30, w = h * Logo.Width / Logo.Height;
-            g.DrawImage(Logo, new Rectangle(r.Right - w - 70, r.Y - 22, w, h));  // in from the edge
+            g.DrawImage(Logo, new Rectangle(r.Right - w - 40, r.Y - 18, w, h));
         }
+        using (var f = new Font("Segoe UI Semibold", 20f))
+            TextRenderer.DrawText(g, pageTitle, f, new Point(M - 4, r.Bottom - 50), Fg, TextFormatFlags.NoPrefix);
+    }
+    void PaintSidebar(Graphics g)
+    {
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        using (var f = new Font("Segoe UI Semibold", 19f)) TextRenderer.DrawText(g, "OneeVorteX", f, new Point(18, 22), Accent);
+        TextRenderer.DrawText(g, "Onechanbara:\nBikini Samurai Squad", Font, new Rectangle(20, 60, Side - 30, 44), Dim, TextFormatFlags.WordBreak);
+        using (var p = new Pen(Line)) g.DrawLine(p, 18, 112, Side - 18, 112);
+        TextRenderer.DrawText(g, "Setup " + Version, Font, new Point(20, H - 34), Dim);
     }
     int Status(Label l, int y)
     {
-        l.AutoSize = false; l.Location = new Point(18, y); l.Size = new Size(684, 22); l.ForeColor = Dim;
-        Controls.Add(l);
+        l.AutoSize = false; l.AutoEllipsis = true; l.Location = new Point(M, y); l.Size = new Size(CW, 22); l.ForeColor = Dim;
+        page.Controls.Add(l);
         return y + 24;
     }
-    void Note(string text, int y, int x = 18)
+    void Note(string text, int y, int x = M)
     {
-        Controls.Add(new Label { Text = text, ForeColor = Dim, AutoSize = true, Location = new Point(x, y) });
+        page.Controls.Add(new Label { Text = text, ForeColor = Dim, AutoSize = true, Location = new Point(x, y) });
     }
     static void Style(Button b, bool primary)
     {
@@ -414,19 +569,40 @@ class Setup : Form
         installDlc.Enabled = !busy && built && File.Exists(Sdk) && packages.Any(k => k.State == DlcState.New);
     }
 
+    // Scaled for the screen's DPI, the window can be taller than a small screen: then it scrolls.
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        var area = Screen.FromControl(this).WorkingArea;
+        if (Height <= area.Height) return;
+        AutoScroll = true; Width += SystemInformation.VerticalScrollBarWidth; Height = area.Height;
+        Location = new Point(Math.Max(area.Left, area.Left + (area.Width - Width) / 2), area.Top);
+    }
+
     // ---- running things ----
+    StreamWriter logFile;
     void Log(string line)
     {
         if (line == null) return;
         if (InvokeRequired) { BeginInvoke(new Action<string>(Log), line); return; }
         if (log.TextLength > 400000) log.Text = log.Text.Substring(200000);
         log.AppendText(line + Environment.NewLine);
+        if (line.Trim().Length > 0) statusLine.Text = line.Trim();
+        // setup.log next to the setup, for reports.
+        try
+        {
+            if (logFile == null)
+                logFile = new StreamWriter(Path.Combine(Application.StartupPath, "setup.log"), true) { AutoFlush = true };
+            logFile.WriteLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + line);
+        }
+        catch { }
     }
 
     void Start(Func<bool> job)
     {
         if (busy) return;
         busy = true; Refresh2();
+        ShowPage(logPage);
         var t = new Thread(() =>
         {
             bool ok = false;
@@ -541,10 +717,9 @@ class Setup : Form
             if (Run(Git(), "-C \"" + repo + "\" pull --ff-only", root) != 0) Log("Couldn't update the source; building the one there.");
         }
 
-        // SDK
-        if (!File.Exists(Sdk))
+        // SDK: every time, so an updated source's new patches get in (nothing to do takes seconds).
         {
-            Log("Building the ReXGlue SDK...");
+            Log(File.Exists(Sdk) ? "Updating the ReXGlue SDK..." : "Building the ReXGlue SDK...");
             if (RunScript("build-sdk.ps1", "") != 0 || !File.Exists(Sdk)) return false;
         }
 
