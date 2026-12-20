@@ -1,0 +1,55 @@
+From 4d552ac42465d4283e1516072cd42d2b0a770692 Mon Sep 17 00:00:00 2001
+From: d4rksp4rt4n <207895001+d4rksp4rt4n@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 19:57:24 -0300
+Subject: [PATCH] gpu/d3d12: prefer the high-performance GPU
+
+Without an adapter index, enumerate adapters by DXGI high-performance
+preference. On laptops with integrated and discrete graphics,
+EnumAdapters1 lists the integrated GPU first, so the game ran on it.
+---
+ src/gpu/xenos/host/d3d12/d3d12_api.h        |  2 +-
+ src/gpu/xenos/host/d3d12/d3d12_provider.cpp | 13 ++++++++++++-
+ 2 files changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_api.h b/src/gpu/xenos/host/d3d12/d3d12_api.h
+index 04a106e..d766fee 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_api.h
++++ b/src/gpu/xenos/host/d3d12/d3d12_api.h
+@@ -25,7 +25,7 @@
+ #include <d3d12.h>
+ #include <d3d12sdklayers.h>
+ #include <d3dcompiler.h>
+-#include <dxgi1_5.h>
++#include <dxgi1_6.h>
+ #include <dxgidebug.h>
+ #include <wrl/client.h>
+ #include <dxcapi.h>
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_provider.cpp b/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
+index 00c0e28..4b775cd 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
++++ b/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
+@@ -220,9 +220,20 @@ bool D3D12Provider::Initialize(i32 adapter_index_wanted) {
+     REXUI_FAIL(false, "Failed to create a DXGI factory");
+   }
+ 
++  // Without an adapter index, list the high-performance GPU first: in a laptop with integrated
++  // and discrete graphics, EnumAdapters1 lists the integrated one first, as it drives the screen.
++  Microsoft::WRL::ComPtr<IDXGIFactory6> dxgi_factory_6;
++  if (adapter_index_wanted < 0) {
++    dxgi_factory->QueryInterface(IID_PPV_ARGS(&dxgi_factory_6));
++  }
++  auto enum_adapter = [&](u32 index, IDXGIAdapter1** adapter_out) {
++    return dxgi_factory_6 ? dxgi_factory_6->EnumAdapterByGpuPreference(
++                                index, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(adapter_out))
++                          : dxgi_factory->EnumAdapters1(index, adapter_out);
++  };
+   u32 adapter_index = 0;
+   IDXGIAdapter1* adapter = nullptr;
+-  while (dxgi_factory->EnumAdapters1(adapter_index, &adapter) == S_OK) {
++  while (enum_adapter(adapter_index, &adapter) == S_OK) {
+     DXGI_ADAPTER_DESC1 adapter_desc;
+     if (SUCCEEDED(adapter->GetDesc1(&adapter_desc))) {
+       if (SUCCEEDED(pfn_d3d12_create_device_(adapter, D3D_FEATURE_LEVEL_11_0, _uuidof(ID3D12Device),
+-- 
+2.56.0.windows.2
+

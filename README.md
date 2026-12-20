@@ -200,6 +200,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `0004` adds `gpu.xenos.skip_pixel_shaders`, which skips the draws of the given guest pixel shaders, to turn an effect off.
   - `0005` logs an invalid resolve sample selection once instead of on every resolve; the game does it about 1600 times a second in some scenes.
   - `0006` adds `gpu.xenos.present_effect` (`bilinear`, `cas` or `fsr`), AMD FidelityFX CAS and FSR 1 presentation scaling ported from Xenia, with `present_cas_sharpness` and `present_fsr_sharpness_reduction`. D3D12 only.
+  - `0007` makes the game use the high-performance GPU on laptops with integrated and discrete graphics, instead of the integrated one.
 
 - **`config/onechanbara.toml`**: Provides the default PC configuration:
   - 3x internal rendering resolution (2160p).
