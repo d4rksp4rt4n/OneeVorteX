@@ -37,7 +37,9 @@ performance optimizations, and PC-specific quality-of-life features.
   buffer the game is about to clear. At 2160p this saves about 2.6 ms of GPU
   time per frame: about 59 FPS instead of 52 on an RTX 4070 SUPER.
 - **Faster Ecstasy mode:** Its blur reloaded whole-frame textures when only a third
-  of each had changed. At 2160p this saves 2 to 4 ms of GPU time per frame.
+  of each had changed, and each buffer clear was followed by 8 draws that wrote
+  nothing. At 2160p it now runs at about 60 FPS instead of 52, and at about 50
+  instead of 38 with enemies in view.
 
 ### Quality of Life
 - **No storage selection prompt:** Skips the original Xbox 360 storage-device
@@ -209,6 +211,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `0008` adds `gpu.xenos.skip_transfers_under_overwriting_rectangles` (on by default). The game clears each of its three 2x MSAA tiles with a rectangle drawn to a 4x MSAA view of the same EDRAM, and the SDK used to transfer the whole tile to that view just before the clear overwrote it. When a single rectangle draw is proven on the CPU to overwrite every bound render target in an area, that area is no longer transferred. D3D12 only, and only with `async_shader_compilation` off (the port's default). Measurements are in `bench/REPORT.md`.
   - `0009` adds `gpu.xenos.depth_bias_vertex_shaders` (`hash:slope:units` entries), a polygon offset for the draws of the given guest vertex shaders. The game draws the glow under the experience orbs as a flat quad at ground height with no depth bias, so on uneven ground the floor hid all or part of it and it flickered as the camera moved. The port biases only that shader (`1D105254AC07FFEB:-4:-1024`). D3D12 only.
   - `0010` adds `gpu.xenos.partial_resolved_texture_reload` (on by default). When a resolve overwrites only part of a resolution scaled texture, such as one tile of the frame, only the rows it covers are reloaded instead of the whole texture. It mostly helps the blur of Ecstasy mode. D3D12 only.
+  - `0011` skips the 8 stencil draws of a render target transfer in areas the game has just cleared to zero stencil, where they write nothing. It follows `gpu.xenos.skip_transfers_under_overwriting_rectangles`. D3D12 only, on GPUs without stencil export from pixel shaders, such as Nvidia.
 
 - **`config/onechanbara.toml`**: Provides the default PC configuration:
   - 3x internal rendering resolution (2160p).

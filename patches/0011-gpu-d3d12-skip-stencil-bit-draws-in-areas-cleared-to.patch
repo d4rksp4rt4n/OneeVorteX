@@ -1,0 +1,217 @@
+From 32efcd6bd4baff92b65dea7db4d3a54b1f91f5e6 Mon Sep 17 00:00:00 2001
+From: OneeVorteX <setup@oneevortex.invalid>
+Date: Tue, 22 Dec 2026 00:21:45 -0300
+Subject: [PATCH] gpu/d3d12: skip stencil bit draws in areas cleared to zero
+ stencil
+
+Without stencil export from pixel shaders, as on Nvidia, a transfer to a depth
+render target clears the stencil to 0 and then draws the area 8 times to set
+each bit. Onechanbara clears its 2x MSAA tiles through a 4x MSAA view with
+stencil 0 and goes back to 2x right away, up to 14 times a frame, so those
+draws covered every sample of the tile and wrote none.
+
+When a draw proven to overwrite an area in full, as for
+skip_transfers_under_overwriting_rectangles, replaces its stencil with 0, the
+area is remembered until the next draw, and a transfer from 4x to 2x at the
+same EDRAM base and pitch leaves it out of the stencil bit draws. The stencil
+clear and the depth and color transfers are the same as before.
+
+At resolution scale 3 in Ecstasy mode this saves 3.2 ms of GPU time a frame
+with enemies in view and 1.2 ms without.
+---
+ src/gpu/xenos/d3d12/render_target_cache.cpp   | 26 ++++++++++++++-----
+ src/gpu/xenos/d3d12/render_target_cache.h     |  4 ++-
+ .../xenos/pipeline/render_target/cache.cpp    | 25 ++++++++++++++++++
+ src/gpu/xenos/pipeline/render_target/cache.h  | 16 ++++++++++++
+ 4 files changed, 63 insertions(+), 8 deletions(-)
+
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.cpp b/src/gpu/xenos/d3d12/render_target_cache.cpp
+index 87c0e82..41df384 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.cpp
++++ b/src/gpu/xenos/d3d12/render_target_cache.cpp
+@@ -980,7 +980,8 @@ bool D3D12RenderTargetCache::Update(bool is_rasterization_done,
+       RenderTarget* const* depth_and_color_render_targets = GetLastUpdateAccumulatedRenderTargets();
+       PerformTransfersAndResolveClears(1 + xenos::kMaxColorRenderTargets,
+                                        depth_and_color_render_targets, GetLastUpdateTransfers(),
+-                                       nullptr, GetLastUpdateTransferCutout());
++                                       nullptr, GetLastUpdateTransferCutout(),
++                                       GetLastUpdateZeroStencilArea());
+       SetCommandListRenderTargets(depth_and_color_render_targets);
+     } break;
+     case Path::kPixelShaderInterlock: {
+@@ -3308,7 +3309,8 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+     u32 render_target_count, RenderTarget* const* render_targets,
+     const std::vector<Transfer>* render_target_transfers,
+     const u64* render_target_resolve_clear_values,
+-    const Transfer::Rectangle* resolve_clear_rectangle) {
++    const Transfer::Rectangle* resolve_clear_rectangle,
++    const ZeroStencilArea* zero_stencil_area) {
+   REX_ASSERT(GetPath() == Path::kHostRenderTargets);
+ 
+   const gpu::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
+@@ -3737,13 +3739,22 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+         command_processor_.SetScissorRect(transfer_scissor);
+       }
+ 
++      // The stencil is already cleared to 0, so the bits of an area with only zeros are not drawn.
++      auto get_cutout = [&](const TransferInvocation& invocation) -> const Transfer::Rectangle* {
++        bool draws_stencil_bits = invocation.shader_key.mode == TransferMode::kDepthToStencilBit;
++        return (draws_stencil_bits && !resolve_clear_rectangle && zero_stencil_area &&
++                invocation.transfer.source->GetKey() == zero_stencil_area->source)
++                   ? &zero_stencil_area->rectangle
++                   : resolve_clear_rectangle;
++      };
++
+       for (auto it = current_transfer_invocations_.cbegin();
+            it != current_transfer_invocations_.cend(); ++it) {
+         const TransferInvocation& transfer_invocation_first = *it;
+         auto it_merged_first = it, it_merged_last = it;
+         u32 transfer_rectangle_count = transfer_invocation_first.transfer.GetRectangles(
+             dest_rt_key.base_tiles, dest_pitch_tiles, dest_rt_key.msaa_samples, dest_is_64bpp,
+-            nullptr, resolve_clear_rectangle);
++            nullptr, get_cutout(transfer_invocation_first));
+         for (auto it_merge = std::next(it_merged_first);
+              it_merge != current_transfer_invocations_.cend(); ++it_merge) {
+           if (!transfer_invocation_first.CanBeMergedIntoOneDraw(*it_merge)) {
+@@ -3751,11 +3762,13 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+           }
+           transfer_rectangle_count += it_merge->transfer.GetRectangles(
+               dest_rt_key.base_tiles, dest_pitch_tiles, dest_rt_key.msaa_samples, dest_is_64bpp,
+-              nullptr, resolve_clear_rectangle);
++              nullptr, get_cutout(*it_merge));
+           it_merged_last = it_merge;
+         }
+-        REX_ASSERT(transfer_rectangle_count != 0);
+         it = it_merged_last;
++        if (!transfer_rectangle_count) {
++          continue;
++        }
+ 
+         REX_ASSERT(it->transfer.source != nullptr);
+         auto& source_d3d12_rt = *static_cast<D3D12RenderTarget*>(it->transfer.source);
+@@ -3805,8 +3818,7 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+           Transfer::Rectangle transfer_invocation_rectangles[Transfer::kMaxRectanglesWithCutout];
+           u32 transfer_invocation_rectangle_count = it_merged->transfer.GetRectangles(
+               dest_rt_key.base_tiles, dest_pitch_tiles, dest_rt_key.msaa_samples, dest_is_64bpp,
+-              transfer_invocation_rectangles, resolve_clear_rectangle);
+-          REX_ASSERT(transfer_invocation_rectangle_count != 0);
++              transfer_invocation_rectangles, get_cutout(*it_merged));
+           for (u32 j = 0; j < transfer_invocation_rectangle_count; ++j) {
+             const Transfer::Rectangle& transfer_rectangle = transfer_invocation_rectangles[j];
+             f32 transfer_rectangle_x0 =
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.h b/src/gpu/xenos/d3d12/render_target_cache.h
+index 301d201..f29d2a8 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.h
++++ b/src/gpu/xenos/d3d12/render_target_cache.h
+@@ -612,12 +612,14 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+    * @param resolve_clear_rectangle The rectangle from PrepareHostRenderTargetsResolveClear, or for
+    * a draw the area it overwrites from GetLastUpdateTransferCutout, excluded from the transfers.
+    * May be null.
++   * @param zero_stencil_area From GetLastUpdateZeroStencilArea, may be null.
+    */
+   void PerformTransfersAndResolveClears(
+       u32 render_target_count, RenderTarget* const* render_targets,
+       const std::vector<Transfer>* render_target_transfers,
+       const u64* render_target_resolve_clear_values = nullptr,
+-      const Transfer::Rectangle* resolve_clear_rectangle = nullptr);
++      const Transfer::Rectangle* resolve_clear_rectangle = nullptr,
++      const ZeroStencilArea* zero_stencil_area = nullptr);
+ 
+   /** Takes 1 + xenos::kMaxColorRenderTargets render targets, depth first, then color. */
+   void SetCommandListRenderTargets(RenderTarget* const* depth_and_color_render_targets);
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
+index 9d1cce5..2e2b10f 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.cpp
++++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
+@@ -296,6 +296,7 @@ void RenderTargetCache::InitializeCommon() {
+ }
+ 
+ void RenderTargetCache::DestroyAllRenderTargets() noexcept {
++  last_draw_zero_stencil_area_.reset();
+   ownership_ranges_.clear();
+   render_targets_.clear();
+ }
+@@ -390,6 +391,9 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+   bool draw_writes_all_covered_samples = next_draw_writes_all_covered_samples_;
+   next_draw_writes_all_covered_samples_ = false;
+   last_update_transfer_cutout_.reset();
++  std::optional<ZeroStencilArea> previous_draw_zero_stencil_area =
++      std::exchange(last_draw_zero_stencil_area_, std::nullopt);
++  last_update_zero_stencil_area_.reset();
+ 
+   auto rb_surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
+   xenos::MSAASamples msaa_samples = rb_surface_info.msaa_samples;
+@@ -607,8 +611,28 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+       last_update_transfer_cutout_ =
+           Transfer::Rectangle{coverage->left, coverage->top, coverage->right - coverage->left,
+                               coverage->bottom - coverage->top};
++      auto stencil_ref = regs.Get<xenos::reg::RB_STENCILREFMASK>();
++      auto stencil_ref_bf =
++          regs.Get<xenos::reg::RB_STENCILREFMASK>(xenos::Register::RB_STENCILREFMASK_BF);
++      if ((depth_and_color_rts_used_bits & 1) && !stencil_ref.stencilref &&
++          (!normalized_depth_control.backface_enable || !stencil_ref_bf.stencilref)) {
++        last_draw_zero_stencil_area_ = ZeroStencilArea{rt_keys[0], *last_update_transfer_cutout_};
++      }
+     }
+   }
++  // Onechanbara clears its 2x MSAA tiles through a 4x view with half the pitch in pixels, so each
++  // pixel there is two pixels horizontally here.
++  if (!interlock_barrier_only && previous_draw_zero_stencil_area &&
++      (depth_and_color_rts_used_bits & 1) &&
++      previous_draw_zero_stencil_area->source.msaa_samples == xenos::MSAASamples::k4X &&
++      rt_keys[0].msaa_samples == xenos::MSAASamples::k2X &&
++      previous_draw_zero_stencil_area->source.base_tiles == rt_keys[0].base_tiles &&
++      previous_draw_zero_stencil_area->source.pitch_tiles_at_32bpp ==
++          rt_keys[0].pitch_tiles_at_32bpp) {
++    last_update_zero_stencil_area_ = previous_draw_zero_stencil_area;
++    last_update_zero_stencil_area_->rectangle.x_pixels *= 2;
++    last_update_zero_stencil_area_->rectangle.width_pixels *= 2;
++  }
+ 
+   // Transfers are assumed to succeed from here on, even if the implementation fails them.
+ 
+@@ -838,6 +862,7 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
+     const draw_state::ResolveRequest& resolve_info, Transfer::Rectangle& clear_rectangle_out,
+     RenderTarget*& depth_render_target_out, std::vector<Transfer>& depth_transfers_out,
+     RenderTarget*& color_render_target_out, std::vector<Transfer>& color_transfers_out) {
++  last_draw_zero_stencil_area_.reset();
+   REX_ASSERT(GetPath() == Path::kHostRenderTargets);
+ 
+   u32 pitch_tiles_at_32bpp;
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
+index 919bf55..d9eebe3 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.h
++++ b/src/gpu/xenos/pipeline/render_target/cache.h
+@@ -450,6 +450,19 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+     return last_update_transfer_cutout_ ? &*last_update_transfer_cutout_ : nullptr;
+   }
+ 
++  /** An area of a depth render target proven to have only zeros in its stencil. */
++  struct ZeroStencilArea {
++    RenderTargetKey source;
++    Transfer::Rectangle rectangle;
++  };
++  /**
++   * Returns the area of the last Update's depth render target, in its pixels, where the transfer
++   * from the area's source copies only zero stencil, or null.
++   */
++  const ZeroStencilArea* GetLastUpdateZeroStencilArea() const {
++    return last_update_zero_stencil_area_ ? &*last_update_zero_stencil_area_ : nullptr;
++  }
++
+   HostDepthStoreRenderTargetConstant GetHostDepthStoreRenderTargetConstant(
+       u32 pitch_tiles, bool msaa_2x_supported) const {
+     HostDepthStoreRenderTargetConstant constant;
+@@ -629,6 +642,9 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+ 
+   bool next_draw_writes_all_covered_samples_ = false;
+   std::optional<Transfer::Rectangle> last_update_transfer_cutout_;
++  /** Written by the last draw, valid until the next Update or resolve clear. In source pixels. */
++  std::optional<ZeroStencilArea> last_draw_zero_stencil_area_;
++  std::optional<ZeroStencilArea> last_update_zero_stencil_area_;
+ };
+ 
+ }  // namespace rex::gpu
+-- 
+2.56.0.windows.2
+

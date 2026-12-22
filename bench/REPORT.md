@@ -77,16 +77,39 @@ depth of field desligado. São 79 pares de trechos vizinhos, com mediana de 3,3 
 
 O usuário não viu diferença na imagem durante a alternância.
 
-**O que sobra.** No Ecstasy a carga alterna entre dois níveis, 45 e 60 cópias de tile por frame,
-que custam ~17 e ~22 ms já com o patch. Os 15 a mais são outro passe em tiles do próprio jogo, e
-acompanham os inimigos: nas capturas do PIX em Ecstasy, os 2 frames sem inimigos têm 45 e os 5 com
-inimigos têm 60. Andar sem inimigos mantém 60 FPS, e sair do Ecstasy normaliza o FPS mesmo com
-eles (observação do usuário). O que esse passe desenha não foi identificado.
-
 **Testado e descartado.** A correção de depth of field (patch 0003) copia o depth do tile a cada
 resolve de cor: 25 a 34 cópias por frame no Ecstasy, e só 3 são lidas. Pular as repetidas com o
 depth intacto eliminou só 6, porque cada passe limpa o depth de novo, e economizou 0,3 a 0,4 ms.
 Não compensou o código a mais.
+
+## Otimização implementada: patch 0011 do SDK (Ecstasy com inimigos)
+
+`patches/0011-gpu-d3d12-skip-stencil-bit-draws-in-areas-cleared-to.patch`
+
+**Problema.** Com inimigos na tela, o Ecstasy faz um passe a mais em cada tile: salva cor e depth
+da cena, desenha parte dos inimigos em outro buffer, restaura a cena e compõe. As cópias de tile
+vão de 45 para 60 por frame, e os clears em 4x MSAA voltam para 2x até 14 vezes. Placas NVIDIA não
+escrevem stencil pelo pixel shader, então cada volta são 10 draws do tile inteiro: 8 de stencil,
+1 de depth e 1 de cor. Numa captura do PIX, os 8 de stencil depois dos clears escreveram zero
+amostras, porque o jogo limpa o stencil com 0. Eles eram ~70% do tempo de cada grupo.
+
+**Solução.** Se o draw anterior comprovadamente sobrescreveu a área com stencil 0 (a mesma prova do
+patch 0008), os 8 draws não são feitos nela. O clear do stencil e as cópias de depth e cor não
+mudam. `gpu.xenos.skip_transfers_under_overwriting_rectangles = false` também desliga.
+
+**Medição.** Alternância a cada 4 s na mesma cena, em escala 3, já com o patch 0010 (medianas de
+pares vizinhos com a mesma quantidade de clears por frame):
+
+| Ecstasy | Pares | GPU sem | GPU com | FPS sem → com |
+|---|---|---|---|---|
+| Sem inimigos (10 clears) | 7 | 17,0 ms | 15,9 ms | ~59 → ~59 |
+| Com inimigos (14 clears) | 8 | 23,0 ms | 19,8 ms | ~43 → ~50 |
+
+O usuário não viu diferença na imagem durante a alternância.
+
+**O que sobra.** Com inimigos ainda faltam ~3 ms para 60 FPS em escala 3. O maior custo restante do
+SDK são as cópias de tile: cada uma passa por um buffer intermediário de EDRAM. O caminho direto
+(`direct_host_resolve`) existe no SDK só como esboço no D3D12 e acaba fazendo a mesma cópia.
 
 ## Diagnóstico: em combate o gargalo é a GPU, por causa da escala de resolução
 
@@ -204,7 +227,7 @@ Cada draw foi classificado pelo modo como recebe seus parâmetros:
 - NVIDIA app: o perfil do jogo foi trocado para "Taxa de atualização fixa" durante o teste. Pode
   voltar a G-SYNC: com escala 2 o VRR é inofensivo, e com quedas abaixo de 60 ele ajuda.
 - `tools/rexglue-src`: o patch 0008 virou um commit no branch local, e os logs de diagnóstico
-  foram removidos. Os patches 0009 e 0010 também são commits lá. A pasta do jogo e o SDK
+  foram removidos. Os patches 0009 a 0011 também são commits lá. A pasta do jogo e o SDK
   instalado têm a DLL com todos. A mudança de DRED
   que já estava sem commit (`d3d12_provider.cpp`, `d3d12_settings.h`) continua sem commit.
 - `onechanbara.toml` está com `present_effect = 'bilinear'` e `swap_post_effect = 'none'` (eram
