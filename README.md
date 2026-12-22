@@ -63,6 +63,16 @@ performance optimizations, and PC-specific quality-of-life features.
 The setup (`OneeVorteXSetup.exe`) builds the port on your PC from your own disc. The game itself is
 never downloaded or shared: everything that comes from the disc stays on your machine.
 
+### With RecompLauncher
+
+[RecompLauncher](https://recomplauncher.com/game/oneevortex) runs the same setup without its window
+(`OneeVorteXSetup.exe --prepare`): pick your disc image or extracted folder, and DLC packages if you
+have them, tick Microsoft's license for the build tools, and it builds the source of that release
+(its `setup-v` tag). It needs the [Visual C++ runtime](https://aka.ms/vc14/vc_redist.x64.exe)
+installed first, since its installer asks for administrator rights. Play starts the game through
+`OneeVorteXSetup.exe --play`, and the launcher's settings are the ones below. Windows only: the build
+uses PowerShell and Windows tools.
+
 ### 1. Get the setup
 
 - Download `OneeVorteXSetup_v1.2.zip` from the [Releases page](https://github.com/d4rksp4rt4n/OneeVorteX/releases) and extract `OneeVorteXSetup.exe`, **or**

@@ -1,0 +1,162 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "OneeVorteX",
+  "repo": "d4rksp4rt4n/OneeVorteX",
+  "system": { "windows": { "version": "10" } },
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Onechanbara: Bikini Samurai Squad disc image (.iso), or the extracted disc folder with default.xex and Media",
+      "formats": [{ "type": "file", "extensions": ["iso"] }, { "type": "folder" }],
+      "check": { "ids": ["445007EA"] }
+    },
+    { "id": "dlc1", "label": "DLC package (the Single Pack has every pack)", "role": "dlc", "optional": true, "formats": [{ "type": "file" }] },
+    { "id": "dlc2", "label": "Another DLC package", "role": "dlc", "optional": true, "formats": [{ "type": "file" }] },
+    { "id": "dlc3", "label": "Another DLC package", "role": "dlc", "optional": true, "formats": [{ "type": "file" }] },
+    { "id": "dlc4", "label": "Another DLC package", "role": "dlc", "optional": true, "formats": [{ "type": "file" }] }
+  ],
+  "prepare": {
+    "program": ["OneeVorteXSetup.exe"],
+    "args": ["--prepare", "--game={input:game}", "--dlc1={input:dlc1}", "--dlc2={input:dlc2}", "--dlc3={input:dlc3}", "--dlc4={input:dlc4}"],
+    "label": "Building the game from source (first time, 30 to 60 minutes)",
+    "keeps_copy": true,
+    "done": ["{install}/.oneevortex-built"],
+    "options": [
+      {
+        "id": "msvc",
+        "label": "Microsoft C++ runtime libraries and Windows SDK",
+        "note": "The build tools download them from Microsoft (about 1.6 GB, no administrator rights).",
+        "required": true,
+        "args": ["--accept-microsoft-license"],
+        "license": { "name": "Microsoft Visual Studio license terms", "url": "https://go.microsoft.com/fwlink/?LinkId=2086102" }
+      }
+    ]
+  },
+  "start": { "program": ["OneeVorteXSetup.exe"], "args": ["--play"] },
+  "config": [
+    {
+      "format": "toml",
+      "file": [{ "path": "{install}/OneeVorteX/out/build/win-amd64/RelWithDebInfo/onechanbara.toml" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "scale", "label": "Resolution", "group": "Display",
+      "help": "What the game draws at. 720p is the console's own.",
+      "choices": [
+        { "label": "720p (console)", "set": { "gpu/resolution_scale_x": "1", "gpu/resolution_scale_y": "1" } },
+        { "label": "1440p", "set": { "gpu/resolution_scale_x": "2", "gpu/resolution_scale_y": "2" } },
+        { "label": "4K", "set": { "gpu/resolution_scale_x": "3", "gpu/resolution_scale_y": "3" } }
+      ],
+      "defaults": { "gpu/resolution_scale_x": "2", "gpu/resolution_scale_y": "2" }
+    },
+    {
+      "id": "fullscreen", "label": "Fullscreen", "group": "Display",
+      "choices": [
+        { "label": "On", "set": { "ui/fullscreen": "true" } },
+        { "label": "Off", "set": { "ui/fullscreen": "false" } }
+      ],
+      "defaults": { "ui/fullscreen": "true" }
+    },
+    {
+      "id": "vsync", "label": "VSync", "group": "Display",
+      "choices": [
+        { "label": "On", "set": { "gpu/vsync": "true" } },
+        { "label": "Off", "set": { "gpu/vsync": "false" } }
+      ],
+      "defaults": { "gpu/vsync": "true" }
+    },
+    {
+      "id": "upscale", "label": "Upscaling", "group": "Graphics",
+      "help": "How the picture is fitted to your screen. AMD FSR 1 and CAS work on any graphics card.",
+      "choices": [
+        { "label": "Bilinear", "set": { "gpu.xenos/present_effect": "'bilinear'" } },
+        { "label": "AMD FSR 1", "set": { "gpu.xenos/present_effect": "'fsr'" } },
+        { "label": "AMD CAS", "set": { "gpu.xenos/present_effect": "'cas'" } }
+      ],
+      "defaults": { "gpu.xenos/present_effect": "'bilinear'" }
+    },
+    {
+      "id": "fsr_sharpness", "label": "FSR sharpness", "group": "Graphics",
+      "when": { "gpu.xenos/present_effect": "'fsr'" },
+      "choices": [
+        { "label": "100%", "set": { "gpu.xenos/present_fsr_sharpness_reduction": "0" } },
+        { "label": "90%", "set": { "gpu.xenos/present_fsr_sharpness_reduction": "20" } },
+        { "label": "70%", "set": { "gpu.xenos/present_fsr_sharpness_reduction": "60" } },
+        { "label": "50%", "set": { "gpu.xenos/present_fsr_sharpness_reduction": "100" } }
+      ],
+      "defaults": { "gpu.xenos/present_fsr_sharpness_reduction": "20" }
+    },
+    {
+      "id": "cas_sharpness", "label": "CAS sharpness", "group": "Graphics",
+      "when": { "gpu.xenos/present_effect": "'cas'" },
+      "slider": { "key": "gpu.xenos/present_cas_sharpness", "min": 0, "max": 100, "step": 10, "format": "%.0f" },
+      "defaults": { "gpu.xenos/present_cas_sharpness": "0" }
+    },
+    {
+      "id": "aa", "label": "Anti-aliasing", "group": "Graphics",
+      "choices": [
+        { "label": "Off", "set": { "gpu.xenos/swap_post_effect": "'none'" } },
+        { "label": "FXAA", "set": { "gpu.xenos/swap_post_effect": "'fxaa'" } },
+        { "label": "FXAA extreme", "set": { "gpu.xenos/swap_post_effect": "'fxaa_extreme'" } }
+      ],
+      "defaults": { "gpu.xenos/swap_post_effect": "'none'" }
+    },
+    {
+      "id": "filter", "label": "Texture filtering", "group": "Graphics",
+      "choices": [
+        { "label": "Game default", "set": { "gpu/anisotropic_override": "-1" } },
+        { "label": "Off", "set": { "gpu/anisotropic_override": "0" } },
+        { "label": "2x", "set": { "gpu/anisotropic_override": "2" } },
+        { "label": "4x", "set": { "gpu/anisotropic_override": "3" } },
+        { "label": "8x", "set": { "gpu/anisotropic_override": "4" } },
+        { "label": "16x", "set": { "gpu/anisotropic_override": "5" } }
+      ],
+      "defaults": { "gpu/anisotropic_override": "5" }
+    },
+    {
+      "id": "mips", "label": "Smooth distant textures", "group": "Graphics",
+      "help": "The game ships textures without smaller versions, so far ones shimmer. This makes them.",
+      "choices": [
+        { "label": "On", "set": { "gpu.xenos/generate_missing_mips": "true" } },
+        { "label": "Off", "set": { "gpu.xenos/generate_missing_mips": "false" } }
+      ],
+      "defaults": { "gpu.xenos/generate_missing_mips": "true" }
+    },
+    {
+      "id": "dof", "label": "Depth of field", "group": "Graphics",
+      "choices": [
+        { "label": "On", "set": { "onechanbara/depth_of_field": "true" } },
+        { "label": "Off", "set": { "onechanbara/depth_of_field": "false" } }
+      ],
+      "defaults": { "onechanbara/depth_of_field": "true" }
+    },
+    {
+      "id": "spacing", "label": "Proportional text", "group": "Game",
+      "help": "Even letter spacing in menus and subtitles instead of the console's fixed width.",
+      "choices": [
+        { "label": "On", "set": { "onechanbara/proportional_text": "true" } },
+        { "label": "Off", "set": { "onechanbara/proportional_text": "false" } }
+      ],
+      "defaults": { "onechanbara/proportional_text": "true" }
+    },
+    {
+      "id": "keyboard", "label": "Keyboard and mouse", "group": "Game",
+      "choices": [
+        { "label": "Off", "set": { "hid/mnk_mode": "false" } },
+        { "label": "On", "set": { "hid/mnk_mode": "true" } }
+      ],
+      "defaults": { "hid/mnk_mode": "false" }
+    }
+  ],
+  "saves": [
+    "{install}/OneeVorteX/out/build/win-amd64/RelWithDebInfo/user/B13EBABEBABEBABE",
+    "{install}/OneeVorteX/out/build/win-amd64/RelWithDebInfo/user/achievements"
+  ],
+  "folders": {
+    "game": [{ "path": "{install}/Media" }],
+    "logs": [{ "path": "{install}/OneeVorteX/out/build/win-amd64/RelWithDebInfo/logs" }],
+    "saves": [{ "path": "{install}/OneeVorteX/out/build/win-amd64/RelWithDebInfo/user/B13EBABEBABEBABE/445007EA" }]
+  }
+}
