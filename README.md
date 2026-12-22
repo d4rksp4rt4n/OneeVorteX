@@ -52,6 +52,10 @@ performance optimizations, and PC-specific quality-of-life features.
   with a confirmation dialog, allowing the game to be closed normally. The menu
   is centred to make room for it.
 - **PC wording:** Messages say "PC" instead of "Xbox 360 console".
+- **Recomp Achievements:** Started from RecompLauncher, the game hands it its
+  achievements and each unlock as it happens, through the
+  [Recomp Achievements](https://github.com/elripalda/RecompAchievements) library
+  (fetched at build time, under its own license). Outside the launcher it does nothing.
 
 ## Requirements
 
@@ -233,6 +237,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `0011` skips the 8 stencil draws of a render target transfer in areas the game has just cleared to zero stencil, where they write nothing. It follows `gpu.xenos.skip_transfers_under_overwriting_rectangles`. D3D12 only, on GPUs without stencil export from pixel shaders, such as Nvidia.
   - `0012` clears the new render target in hardware instead of transferring an area the game has just cleared, when the values are certain (depth 0 or 1, stencil 0 and a constant color). It follows `gpu.xenos.skip_transfers_under_overwriting_rectangles`. D3D12 only.
   - `0013` adds `gpu.xenos.tiled_depth_resolve_fix_last_only` (on by default), which makes the `0003` fix save the depth of a frame tile only when it is expected to be the last time in the frame, going by the last 120 frames, instead of up to 11 times. When an effect stops, one frame can use the depth of the previous one.
+  - `0014` adds `ui.achievement_toasts` (on by default), so the game can hide ReXGlue's unlock toast while RecompLauncher shows its own.
 
 - **`config/onechanbara.toml`**: Provides the default PC configuration:
   - 3x internal rendering resolution (2160p).

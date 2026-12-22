@@ -33,3 +33,13 @@ target_link_libraries(onechanbara PRIVATE onechanbara_common)
 if (WIN32)
   target_link_libraries(onechanbara PRIVATE bcrypt winhttp)  # launcher: SHA-1 of default.xex, update check
 endif ()
+
+# Recomp Achievements: passes the game's unlocks on to RecompLauncher (does nothing outside it).
+# Fetched at build time, under its own license (free for games): https://github.com/elripalda/RecompAchievements
+include(FetchContent)
+FetchContent_Declare(rl_achievements
+  URL https://github.com/elripalda/RecompAchievements/archive/refs/tags/v1.2.0.tar.gz
+  URL_HASH SHA256=4cfa9d23af83acf442c77f8a5f0cde09d04fbdc989f45003606d70a93d7d415a
+  SOURCE_SUBDIR sdk)
+FetchContent_MakeAvailable(rl_achievements)
+target_link_libraries(onechanbara PRIVATE rl_achievements)

@@ -1,0 +1,42 @@
+From dce441363243ef04a6b0292842d042c75f1e696c Mon Sep 17 00:00:00 2001
+From: d4rksp4rt4n <207895001+d4rksp4rt4n@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 19:08:47 -0300
+Subject: [PATCH] ui: setting to hide the achievement toast
+
+ui.achievement_toasts (on by default) lets a title turn ReXGlue's unlock toast
+off while a launcher shows its own, such as RecompLauncher through Recomp
+Achievements. Unlocks are still saved and still reach every other listener.
+---
+ include/rex/ui/ui_system.h | 2 ++
+ src/ui/ui_event.cpp        | 2 +-
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/include/rex/ui/ui_system.h b/include/rex/ui/ui_system.h
+index 580f654..2962a39 100644
+--- a/include/rex/ui/ui_system.h
++++ b/include/rex/ui/ui_system.h
+@@ -142,6 +142,8 @@ class REX_UI_API UISettings final : public SettingOwner {
+               kRequiresRestart);
+   REX_SETTING(f64, cursor_timeout, 0.0, "Seconds before an idle cursor hides, 0 never hides",
+               Range{0.0, 3600.0});
++  REX_SETTING(bool, achievement_toasts, true,
++              "Show a toast when an achievement unlocks (off while a launcher shows its own)");
+ };
+ 
+ /**
+diff --git a/src/ui/ui_event.cpp b/src/ui/ui_event.cpp
+index ce603de..8fbb07f 100644
+--- a/src/ui/ui_event.cpp
++++ b/src/ui/ui_event.cpp
+@@ -315,7 +315,7 @@ void UISystem::State::CreateToast() {
+   imgui->AddDialog(*toast);
+   toast_listener = achievements->OnAchievementUnlocked([this](const Achievement& achievement) {
+     std::lock_guard callback_lock(toast_mutex);
+-    if (toast) {
++    if (toast && owner.GetSettings().achievement_toasts.Get()) {
+       toast->Push(achievement);
+     }
+   });
+-- 
+2.56.0.windows.2
+
