@@ -1,0 +1,128 @@
+From a70f76c72121bc9d1900cf67b9315d4caa15bffb Mon Sep 17 00:00:00 2001
+From: OneeVorteX <setup@oneevortex.invalid>
+Date: Tue, 22 Dec 2026 00:46:57 -0300
+Subject: [PATCH] gpu/d3d12: copy tiled depth only at the last resolve of each
+ tile
+
+tiled_depth_resolve_fix copied the depth of a tile to its shadow at every
+color resolve of the tile, up to 11 times a frame in Onechanbara's Ecstasy
+mode, where each blur pass resolves all the tiles again. Only the last copy of
+a tile is read.
+
+The number of resolves a tile ended with is now remembered, and the depth is
+copied only at the counts that were the last of a tile in the previous 120
+frames, or past all of them. When a tile ends earlier than in any of those
+frames, such as when an effect stops, its shadow keeps the depth of the
+previous frame once: 11 frames in two minutes of play in and out of the
+effect.
+
+At resolution scale 3 in Ecstasy mode with enemies in view, the copies drop
+from 27 to 3 a frame and save 1.35 ms of GPU time.
+gpu.xenos.tiled_depth_resolve_fix_last_only turns it off.
+---
+ src/gpu/xenos/d3d12/command_processor.cpp | 44 +++++++++++++++++++++++
+ src/gpu/xenos/d3d12/command_processor.h   | 10 ++++++
+ src/gpu/xenos/xenos_settings.h            |  4 +++
+ 3 files changed, 58 insertions(+)
+
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index 3d88056..4830624 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -2840,6 +2840,43 @@ const D3D12CommandProcessor::ShaderDepthBias* D3D12CommandProcessor::FindVertexS
+   return nullptr;
+ }
+ 
++bool D3D12CommandProcessor::IsTiledDepthNeeded(i32 window_y) {
++  if (tdr_count_frame_ != frame_current_) {
++    for (u32 i = 0; i < tdr_tile_count_; ++i) {
++      tdr_final_count_frame_[std::min(tdr_tile_resolves_[i], kTdrMaxResolves - 1)] =
++          tdr_count_frame_;
++    }
++    tdr_tile_count_ = 0;
++    tdr_count_frame_ = frame_current_;
++  }
++  u32 tile = 0;
++  while (tile < tdr_tile_count_ && tdr_tile_window_y_[tile] != window_y) {
++    ++tile;
++  }
++  if (tile == tdr_tile_count_) {
++    if (tile == kTdrMaxTiles) {
++      return true;
++    }
++    tdr_tile_window_y_[tdr_tile_count_] = window_y;
++    tdr_tile_resolves_[tdr_tile_count_++] = 0;
++  }
++  // Needed if a tile ended with this many resolves recently, or never got as far.
++  u32 count = ++tdr_tile_resolves_[tile];
++  auto is_recent = [&](u32 final_count) {
++    u64 frame = tdr_final_count_frame_[final_count];
++    return frame && frame_current_ - frame <= kTdrRecentFrames;
++  };
++  if (count >= kTdrMaxResolves - 1 || is_recent(count)) {
++    return true;
++  }
++  for (u32 i = count + 1; i < kTdrMaxResolves; ++i) {
++    if (is_recent(i)) {
++      return false;
++    }
++  }
++  return true;
++}
++
+ void D3D12CommandProcessor::HandleTiledDepthResolveFix() {
+   // Onechanbara renders 1280x720 in three 2x MSAA tiles with depth at one EDRAM base, draws the
+   // assembled frame at 1x over EDRAM from base 0, then resolves "depth" at 1x from the depth
+@@ -2892,6 +2929,13 @@ void D3D12CommandProcessor::HandleTiledDepthResolveFix() {
+       !regs.Get<xenos::reg::PA_SU_SC_MODE_CNTL>().vtx_window_offset_enable) {
+     return;
+   }
++  // The title resolves the color of a tile again for every pass of its blurs, up to 11 times, and
++  // only the depth after the last one stays in the shadow.
++  if (!IsTiledDepthNeeded(window_y) &&
++      GetXenosSettings().tiled_depth_resolve_fix_last_only.Get()) {
++    tdr_shadowed_frame_ = frame_current_;
++    return;
++  }
+   u32 saved_control = regs[kCopyControl];
+   u32 saved_base = regs[kDestBase];
+   u32 saved_info = regs[kDestInfo];
+diff --git a/src/gpu/xenos/d3d12/command_processor.h b/src/gpu/xenos/d3d12/command_processor.h
+index cb9f992..7dbedf1 100644
+--- a/src/gpu/xenos/d3d12/command_processor.h
++++ b/src/gpu/xenos/d3d12/command_processor.h
+@@ -406,6 +406,16 @@ class D3D12CommandProcessor : public CommandProcessor {
+   u32 tdr_depth_base_ = 0;
+   u64 tdr_shadowed_frame_ = 0;
+   u64 tdr_seen_frame_ = 0;
++  // Color resolves of each tile in the frame, and when each count was last the final one.
++  bool IsTiledDepthNeeded(i32 window_y);
++  static constexpr u32 kTdrMaxTiles = 8;
++  static constexpr u32 kTdrMaxResolves = 64;
++  static constexpr u64 kTdrRecentFrames = 120;
++  u64 tdr_count_frame_ = 0;
++  u32 tdr_tile_count_ = 0;
++  i32 tdr_tile_window_y_[kTdrMaxTiles] = {};
++  u32 tdr_tile_resolves_[kTdrMaxTiles] = {};
++  u64 tdr_final_count_frame_[kTdrMaxResolves] = {};
+   bool IssueDrawMemexportReadbackFullPath(u32 total_size);
+   bool IssueDrawMemexportReadbackFastPath(u32 total_size);
+ 
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index 2d18220..4d7a8f6 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -123,6 +123,10 @@ class XenosSettings : public SettingOwner {
+               "EDRAM the frame has already overwritten: copy each tile's depth to "
+               "tiled_depth_resolve_shadow while the tile is still in EDRAM, and make the fetches "
+               "after the 1x copy read it");
++  REX_SETTING(bool, tiled_depth_resolve_fix_last_only, true,
++              "For titles that resolve a tile many times a frame, make tiled_depth_resolve_fix copy "
++              "the depth only at the resolves that were the last of a tile in recent frames. When a "
++              "tile ends earlier than in any of them, its depth is from the previous frame once");
+   REX_SETTING(std::string, skip_pixel_shaders, "",
+               "Guest pixel shader ucode hashes, hexadecimal and comma separated, whose draws are "
+               "skipped, to turn off an effect");
+-- 
+2.56.0.windows.2
+

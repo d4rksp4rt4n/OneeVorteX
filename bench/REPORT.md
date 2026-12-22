@@ -2,7 +2,7 @@
 
 Máquina: i7-13700K, RTX 4070 SUPER (driver 621.01), monitor 1920x1080 a 144 Hz, Windows 10.
 Build medido: RelWithDebInfo (o que o setup distribui), SDK 0.13.1 com os patches 0001-0007
-(e o 0008 nas medições marcadas "com"; a seção do patch 0010 usa 0001-0009 como base).
+(e o 0008 nas medições marcadas "com"; as seções dos patches 0010 a 0013 dizem a base de cada um).
 Ferramentas: PresentMon 2.6.1 (`bench/run.ps1`, `bench/stats.py`), CPU por thread
 (`bench/threads.ps1`), WPR/xperf (perfil de CPU com símbolos do pdb) e logs de diagnóstico
 temporários no SDK, já removidos. Os CSVs ficam em `bench/results/`.
@@ -80,7 +80,7 @@ O usuário não viu diferença na imagem durante a alternância.
 **Testado e descartado.** A correção de depth of field (patch 0003) copia o depth do tile a cada
 resolve de cor: 25 a 34 cópias por frame no Ecstasy, e só 3 são lidas. Pular as repetidas com o
 depth intacto eliminou só 6, porque cada passe limpa o depth de novo, e economizou 0,3 a 0,4 ms.
-Não compensou o código a mais.
+Não compensou o código a mais. O patch 0013 resolveu isso de outra forma.
 
 ## Otimização implementada: patch 0011 do SDK (Ecstasy com inimigos)
 
@@ -107,9 +107,51 @@ pares vizinhos com a mesma quantidade de clears por frame):
 
 O usuário não viu diferença na imagem durante a alternância.
 
-**O que sobra.** Com inimigos ainda faltam ~3 ms para 60 FPS em escala 3. O maior custo restante do
-SDK são as cópias de tile: cada uma passa por um buffer intermediário de EDRAM. O caminho direto
-(`direct_host_resolve`) existe no SDK só como esboço no D3D12 e acaba fazendo a mesma cópia.
+## Otimização implementada: patch 0012 do SDK (clears no lugar de cópias)
+
+`patches/0012-gpu-d3d12-clear-instead-of-transferring-what-the-tit.patch`
+
+**Problema.** Depois do 0011 ainda sobravam, por clear, um draw de depth, um de cor e uma cópia do
+depth de host, todos do tile inteiro, para levar de 4x a 2x um valor constante.
+
+**Solução.** A prova do patch 0008 agora também informa os valores escritos, quando são certos:
+depth 0 ou 1, stencil 0 e cor constante (o pixel shader é interpretado na CPU). Se o draw seguinte
+assume a mesma EDRAM em 2x, as linhas de tiles limpas recebem um clear de hardware com os mesmos
+bits. O resto continua sendo copiado.
+
+**Medição.** Alternância a cada 4 s, em escala 3, já com os patches 0010 e 0011 (medianas):
+
+| Ecstasy | Pares | GPU sem | GPU com | FPS sem → com |
+|---|---|---|---|---|
+| Sem inimigos | 11 | 15,8 ms | 14,7 ms | ~59 → ~59 |
+| Com inimigos | 16 | 19,7 ms | 17,8 ms | ~51 → ~56 |
+
+O usuário não viu diferença na imagem durante a alternância.
+
+## Otimização implementada: patch 0013 do SDK (cópias de depth que ninguém lê)
+
+`patches/0013-gpu-d3d12-copy-tiled-depth-only-at-the-last-resolve-.patch`
+
+**Problema.** A correção do patch 0003 guardava o depth do tile a cada resolve de cor, até 11 vezes
+por tile no Ecstasy. Só a última cópia de cada tile é lida: 3 de 27 por frame com inimigos.
+
+**Solução.** O SDK lembra em qual resolve cada tile terminou nos últimos 120 frames e só copia
+nesses pontos, ou depois de todos eles. Se um tile termina antes de qualquer ponto recente (um
+efeito acabou), ele usa por um frame o depth do frame anterior.
+`gpu.xenos.tiled_depth_resolve_fix_last_only = false` desliga.
+
+**Medição.** Alternância a cada 4 s, em escala 3, já com os patches 0010 a 0012 (medianas):
+
+| Ecstasy | Pares | GPU sem | GPU com | FPS sem → com |
+|---|---|---|---|---|
+| Passes sem inimigos (21 cópias) | 7 | 15,0 ms | 13,3 ms | ~59 → ~59 |
+| Com inimigos (27 cópias) | 32 | 17,3 ms | 16,1 ms | ~58 → ~60 |
+
+O caso do depth do frame anterior ocorreu em 33 de 22.110 tiles, ou 11 frames em 2 minutos, e o
+usuário não viu diferença na imagem.
+
+**Resultado acumulado no Ecstasy com inimigos.** De ~26 ms e ~38 FPS para ~16 ms e ~60 FPS. As
+cenas variam entre as gravações, então o total é aproximado; cada passo foi medido em separado.
 
 ## Diagnóstico: em combate o gargalo é a GPU, por causa da escala de resolução
 
@@ -227,7 +269,7 @@ Cada draw foi classificado pelo modo como recebe seus parâmetros:
 - NVIDIA app: o perfil do jogo foi trocado para "Taxa de atualização fixa" durante o teste. Pode
   voltar a G-SYNC: com escala 2 o VRR é inofensivo, e com quedas abaixo de 60 ele ajuda.
 - `tools/rexglue-src`: o patch 0008 virou um commit no branch local, e os logs de diagnóstico
-  foram removidos. Os patches 0009 a 0011 também são commits lá. A pasta do jogo e o SDK
+  foram removidos. Os patches 0009 a 0013 também são commits lá. A pasta do jogo e o SDK
   instalado têm a DLL com todos. A mudança de DRED
   que já estava sem commit (`d3d12_provider.cpp`, `d3d12_settings.h`) continua sem commit.
 - `onechanbara.toml` está com `present_effect = 'bilinear'` e `swap_post_effect = 'none'` (eram

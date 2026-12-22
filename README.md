@@ -36,10 +36,10 @@ performance optimizations, and PC-specific quality-of-life features.
 - **Faster high resolutions:** The SDK no longer copies each frame tile into the
   buffer the game is about to clear. At 2160p this saves about 2.6 ms of GPU
   time per frame: about 59 FPS instead of 52 on an RTX 4070 SUPER.
-- **Faster Ecstasy mode:** Its blur reloaded whole-frame textures when only a third
-  of each had changed, and each buffer clear was followed by 8 draws that wrote
-  nothing. At 2160p it now runs at about 60 FPS instead of 52, and at about 50
-  instead of 38 with enemies in view.
+- **Faster Ecstasy mode:** The SDK no longer reloads whole textures, copies
+  buffers the game has just cleared or saves depth nobody reads for each pass of
+  its blur. At 2160p on an RTX 4070 SUPER, fights in Ecstasy mode run at about
+  60 FPS instead of 38.
 
 ### Quality of Life
 - **No storage selection prompt:** Skips the original Xbox 360 storage-device
@@ -212,6 +212,8 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `0009` adds `gpu.xenos.depth_bias_vertex_shaders` (`hash:slope:units` entries), a polygon offset for the draws of the given guest vertex shaders. The game draws the glow under the experience orbs as a flat quad at ground height with no depth bias, so on uneven ground the floor hid all or part of it and it flickered as the camera moved. The port biases only that shader (`1D105254AC07FFEB:-4:-1024`). D3D12 only.
   - `0010` adds `gpu.xenos.partial_resolved_texture_reload` (on by default). When a resolve overwrites only part of a resolution scaled texture, such as one tile of the frame, only the rows it covers are reloaded instead of the whole texture. It mostly helps the blur of Ecstasy mode. D3D12 only.
   - `0011` skips the 8 stencil draws of a render target transfer in areas the game has just cleared to zero stencil, where they write nothing. It follows `gpu.xenos.skip_transfers_under_overwriting_rectangles`. D3D12 only, on GPUs without stencil export from pixel shaders, such as Nvidia.
+  - `0012` clears the new render target in hardware instead of transferring an area the game has just cleared, when the values are certain (depth 0 or 1, stencil 0 and a constant color). It follows `gpu.xenos.skip_transfers_under_overwriting_rectangles`. D3D12 only.
+  - `0013` adds `gpu.xenos.tiled_depth_resolve_fix_last_only` (on by default), which makes the `0003` fix save the depth of a frame tile only when it is expected to be the last time in the frame, going by the last 120 frames, instead of up to 11 times. When an effect stops, one frame can use the depth of the previous one.
 
 - **`config/onechanbara.toml`**: Provides the default PC configuration:
   - 3x internal rendering resolution (2160p).
