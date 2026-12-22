@@ -2,6 +2,8 @@
 
 <img width="1920" height="610" alt="oneevortex" src="https://github.com/user-attachments/assets/599dda79-b632-45a7-a8d6-b5d66dfd4ab0" />
 
+<a href="https://recomplauncher.com/game/oneevortex"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 
 A native PC port of the Xbox 360 game *Onechanbara: Bikini Samurai Squad* (title ID `445007EA`),
 built by statically recompiling the game's executable with the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk).
