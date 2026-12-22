@@ -109,7 +109,7 @@ class NavButton : Button
 
 class Setup : Form
 {
-    public const string Version = "1.3";
+    public const string Version = "1.4";
     const string RepoUrl = "https://github.com/d4rksp4rt4n/OneeVorteX.git";
     // SHA-1 of the supported default.xex after its header (the header differs between dumps).
     const string XexImageSha1 = "CB2CED07372D5F55745F4666B7D5F073B2A948ED";
@@ -145,8 +145,69 @@ class Setup : Form
     readonly LinkLabel gameLauncher = new LinkLabel(), shortcut = new LinkLabel();
     volatile bool busy;
 
+    // RecompLauncher (and anyone without the window): --prepare sets up and builds, printing
+    // "progress <0..1> <text>" lines; --play starts the built game and returns its exit code.
+    static TextWriter cli;
+    static readonly bool Launcher = Environment.GetEnvironmentVariable("RECOMPLAUNCHER") == "1";
+    static bool acceptMs;
+
     [STAThread]
-    static void Main() { Application.EnableVisualStyles(); Application.Run(new Setup()); }
+    static int Main(string[] args)
+    {
+        bool prepare = args.Contains("--prepare"), playCli = args.Contains("--play");
+        if (!prepare && !playCli) { Application.EnableVisualStyles(); Application.Run(new Setup()); return 0; }
+        cli = TextWriter.Synchronized(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
+        try { return prepare ? new Setup().Prepare(args) : new Setup().PlayAndWait(args.Where(a => a != "--play")); }
+        catch (Exception e) { cli.WriteLine("Error: " + e.Message); return 1; }
+    }
+    static string Arg(string[] args, string name)
+    {
+        var a = args.FirstOrDefault(x => x.StartsWith(name + "="));
+        return a == null ? null : a.Substring(name.Length + 1).Trim('"');
+    }
+    static void Progress(double at, string text)
+    {
+        if (cli != null) cli.WriteLine("progress " + at.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " " + text);
+    }
+    void Ui(Action a) { if (cli != null) a(); else Invoke(a); }
+
+    // Written last by a prepare that worked, with the setup version: a new release builds again.
+    string Marker { get { return Path.Combine(root, ".oneevortex-built"); } }
+    int Prepare(string[] args)
+    {
+        acceptMs = args.Contains("--accept-microsoft-license");
+        string disc = Arg(args, "--game");
+        try { if (Directory.Exists(Path.Combine(root, "_disc"))) Directory.Delete(Path.Combine(root, "_disc"), true); } catch { }  // a stopped run's
+        bool built = File.Exists(Marker) && File.ReadAllText(Marker).Trim() == Version && File.Exists(GameExe) && GameReady();
+        if (!built)
+        {
+            File.Delete(Marker);
+            if (!InstallTools() || !SetUp(disc)) return 1;
+            File.WriteAllText(Marker, Version);
+        }
+        // DLC packages, one per argument: --dlc1=<file> and so on.
+        packages.Clear();
+        foreach (var a in args.Where(x => x.StartsWith("--dlc") && x.Contains("=")))
+        {
+            string id = a.Substring(2, a.IndexOf('=') - 2), f = Arg(args, "--" + id), name = PackageName(f);
+            if (name == null) { cli.WriteLine("wrong-input " + id + " That isn't a DLC package of this game."); return 1; }
+            packages.Add(new Package { File = f, Name = name.Length > 0 ? name : Path.GetFileName(f) });
+        }
+        MarkDlc();
+        bool newDlc = packages.Any(k => k.State == DlcState.New);
+        if (newDlc) { Progress(0.97, "Installing DLC"); if (!InstallDlc()) return 1; }
+        Progress(1, built && !newDlc ? "Already built" : "Ready");
+        return 0;
+    }
+    int PlayAndWait(IEnumerable<string> extra)
+    {
+        if (!File.Exists(GameExe)) { cli.WriteLine("The game isn't built yet: run the setup first."); return 1; }
+        string error = SaveOptions();  // also points title.game_root here if the folder moved
+        if (error != null) cli.WriteLine(error);
+        var psi = new ProcessStartInfo(GameExe, string.Join(" ", new[] { "--play" }.Concat(extra.Select(a => "\"" + a + "\""))))
+        { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(GameExe) };
+        using (var p = Process.Start(psi)) { p.WaitForExit(); return p.ExitCode; }
+    }
 
     // Layout: a sidebar of pages on the left, the banner with the page's name on top, the page, and a
     // bar at the bottom with the latest message, Set up and build, and Play.
@@ -295,7 +356,7 @@ class Setup : Form
         statusLine.AutoSize = false; statusLine.AutoEllipsis = true; statusLine.ForeColor = Dim;
         statusLine.SetBounds(M, 22, PageW - M - 330, 22); bar.Controls.Add(statusLine);
         runSetup.Text = "Set up and build"; Style(runSetup, false); runSetup.SetBounds(PageW - M - 300, 14, 170, 36); bar.Controls.Add(runSetup);
-        runSetup.Click += delegate { Start(SetUp); };
+        runSetup.Click += delegate { Start(() => SetUp()); };
         play.Text = "PLAY"; Style(play, true); play.Font = new Font("Segoe UI Semibold", 11f);
         play.SetBounds(PageW - M - 120, 14, 120, 36); bar.Controls.Add(play);
         play.Click += delegate { Play(); };
@@ -313,7 +374,7 @@ class Setup : Form
         bool ready = File.Exists(GameExe) && GameReady();
         statusLine.Text = ready ? "Ready: press PLAY." : "Not set up yet: see Setup.";
         ShowPage(pages[ready ? 0 : 1]);
-        CheckUpdates();
+        if (cli == null && !Launcher) CheckUpdates();
         FormClosing += (s, e) =>
         {
             if (busy && MessageBox.Show(this, "A step is still running. Quit anyway?", Text, MessageBoxButtons.YesNo,
@@ -613,6 +674,18 @@ class Setup : Form
     void Log(string line)
     {
         if (line == null) return;
+        if (cli != null)
+        {
+            cli.WriteLine(line);
+            lock (cli) try
+            {
+                if (logFile == null)
+                    logFile = new StreamWriter(Path.Combine(Application.StartupPath, "setup.log"), true) { AutoFlush = true };
+                logFile.WriteLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + line);
+            }
+            catch { }
+            return;
+        }
         if (InvokeRequired) { BeginInvoke(new Action<string>(Log), line); return; }
         if (log.TextLength > 400000) log.Text = log.Text.Substring(200000);
         log.AppendText(line + Environment.NewLine);
@@ -692,20 +765,27 @@ class Setup : Form
     {
         if (!ToolchainReady())
         {
-            bool accepted = false;
-            Invoke(new Action(() => accepted = MessageBox.Show(this,
+            bool accepted = acceptMs;
+            if (cli == null) Invoke(new Action(() => accepted = MessageBox.Show(this,
                 "The build tools include Microsoft's C++ runtime libraries and Windows SDK, which are downloaded from Microsoft " +
                 "and come under its license:\n\n" + MsLicense + "\n\nDo you accept it?", "Microsoft license",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes));
-            if (!accepted) { Log("The build tools need Microsoft's license accepted."); return false; }
+            if (!accepted) { Log("The build tools need Microsoft's license accepted (" + MsLicense + ")."); return false; }
             // The script that fetches the toolchain is built into the setup; from <root>\tools it fills <root>\tools\toolchain.
             string script = Path.Combine(root, @"tools\get-toolchain.ps1");
             Directory.CreateDirectory(Path.GetDirectoryName(script));
             using (var st = typeof(Setup).Assembly.GetManifestResourceStream("get-toolchain.ps1"))
             using (var f = File.Create(script)) st.CopyTo(f);
             Log("Downloading the build tools (about 1.6 GB)...");
+            Progress(0.05, "Downloading the build tools (about 1.6 GB)");
             if (Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\" -AcceptMicrosoftLicense", root) != 0 || !ToolchainReady())
                 return false;
+        }
+        if (!RuntimeReady() && cli != null)
+        {
+            // Its installer needs administrator rights, which a setup step must not ask for.
+            Log("The game needs the latest Microsoft Visual C++ runtime: install it from https://aka.ms/vc14/vc_redist.x64.exe, then set up again.");
+            return false;
         }
         if (!RuntimeReady())
         {
@@ -724,7 +804,7 @@ class Setup : Form
         return true;
     }
 
-    bool SetUp()
+    bool SetUp(string disc = null)
     {
         if (!ToolchainReady() || !RuntimeReady()) { Log("Install the build tools first (Install tools)."); return false; }
         Directory.CreateDirectory(root);
@@ -732,13 +812,21 @@ class Setup : Form
         if (!File.Exists(GameExe) && drive.AvailableFreeSpace < NeededBytes)
             Log("Warning: " + drive.Name + " has " + (drive.AvailableFreeSpace >> 30) + " GB free; the setup needs about 20 GB.");
 
-        // Source
+        // Source: without the window, the release's own tag, so the build matches the release.
+        Progress(0.30, "Getting the OneeVorteX source");
+        string tag = "setup-v" + Version;
         if (!File.Exists(Path.Combine(repo, "onechanbara_manifest.toml")))
         {
             if (Directory.Exists(repo) && Directory.EnumerateFileSystemEntries(repo).Any())
             { Log(repo + " exists but isn't the OneeVorteX source. Move it away or pick another folder."); return false; }
             Log("Downloading the OneeVorteX source...");
-            if (Run(Git(), "clone " + RepoUrl + " \"" + repo + "\"", root) != 0) return false;
+            if (Run(Git(), "clone " + (cli != null ? "--branch " + tag + " " : "") + RepoUrl + " \"" + repo + "\"", root) != 0) return false;
+        }
+        else if (cli != null && !inRepo)
+        {
+            Log("Updating the source to " + tag + "...");
+            if (Run(Git(), "-C \"" + repo + "\" fetch --tags --force origin", root) != 0 ||
+                Run(Git(), "-C \"" + repo + "\" checkout --force " + tag, root) != 0) return false;
         }
         else if (!inRepo)
         {
@@ -748,44 +836,86 @@ class Setup : Form
 
         // SDK: every time, so an updated source's new patches get in (nothing to do takes seconds).
         {
+            Progress(0.35, File.Exists(Sdk) ? "Updating the ReXGlue SDK" : "Building the ReXGlue SDK (first time, about 10 minutes)");
+            DropMovedCache(Path.Combine(root, @"tools\rexglue-src"));
             Log(File.Exists(Sdk) ? "Updating the ReXGlue SDK..." : "Building the ReXGlue SDK...");
             if (RunScript("build-sdk.ps1", "") != 0 || !File.Exists(Sdk)) return false;
         }
 
         // Game files
-        if (!GameReady() && !ExtractGame()) return false;
+        Progress(0.55, "Checking your game files");
+        if (!GameReady() && !ExtractGame(disc)) return false;
 
         // Game
+        Progress(0.62, "Building the game (first time, 10 to 30 minutes)");
+        DropMovedCache(repo);
         Log("Building the game...");
         if (RunScript("build.ps1", "relwithdebinfo") != 0 || !File.Exists(GameExe)) return false;
 
         string error = null;
-        Invoke(new Action(() => error = SaveOptions()));
+        Ui(() => error = SaveOptions());
         if (error != null) { Log(error); return false; }
-        Invoke(new Action(ScanDlc));
+        Ui(ScanDlc);
         Log("Ready: press Play.");
         return true;
     }
 
-    bool ExtractGame()
+    // A disc image is extracted; a folder with default.xex and Media (an extracted disc) is copied.
+    bool ExtractGame(string iso)
     {
-        string iso = null;
-        Invoke(new Action(() => iso = isoBox.Text.Trim()));
-        if (string.IsNullOrEmpty(iso) || !File.Exists(iso)) { Log("Choose your disc image (.iso) under Game."); return false; }
+        if (cli == null) Invoke(new Action(() => iso = isoBox.Text.Trim()));
+        if (!string.IsNullOrEmpty(iso) && Directory.Exists(iso))
+        {
+            string x = Path.Combine(iso, "default.xex");
+            if (!File.Exists(x) || !Directory.Exists(Path.Combine(iso, "Media"))) return WrongGame("That folder has no default.xex and Media: is it the extracted game disc?");
+            if (!XexSupported(x)) return WrongGame("This isn't the supported release (Onechanbara: Bikini Samurai Squad, Xbox 360, title 445007EA).");
+            Log("Copying the game files...");
+            File.Copy(x, Xex, true);
+            CopyTree(Path.Combine(iso, "Media"), Media);
+            return true;
+        }
+        if (string.IsNullOrEmpty(iso) || !File.Exists(iso)) return WrongGame("Choose your disc image (.iso) under Game.");
         string temp = Path.Combine(root, "_disc");
         if (Directory.Exists(temp)) Directory.Delete(temp, true);
         Log("Extracting the disc image...");
         if (Run(Sdk, "vfs dump \"" + iso + "\" \"" + temp + "\"", root) != 0) return false;
         string xex = Path.Combine(temp, "default.xex");
         if (!File.Exists(xex) || !Directory.Exists(Path.Combine(temp, "Media")))
-        { Log("That image has no default.xex and Media: is it the game disc?"); Directory.Delete(temp, true); return false; }
+        { Directory.Delete(temp, true); return WrongGame("That image has no default.xex and Media: is it the game disc?"); }
         if (!XexSupported(xex))
-        { Log("This disc isn't the supported release (Onechanbara: Bikini Samurai Squad, Xbox 360, title 445007EA)."); Directory.Delete(temp, true); return false; }
+        { Directory.Delete(temp, true); return WrongGame("This disc isn't the supported release (Onechanbara: Bikini Samurai Squad, Xbox 360, title 445007EA)."); }
         File.Copy(xex, Xex, true);
         MoveTree(Path.Combine(temp, "Media"), Media);
         Directory.Delete(temp, true);
         Log("Game files are in " + root + ".");
         return true;
+    }
+    bool WrongGame(string reason)
+    {
+        Log(reason);
+        if (cli != null) cli.WriteLine("wrong-input game " + reason);
+        return false;
+    }
+    static void CopyTree(string from, string to)
+    {
+        Directory.CreateDirectory(to);
+        foreach (var f in Directory.GetFiles(from)) File.Copy(f, Path.Combine(to, Path.GetFileName(f)), true);
+        foreach (var d in Directory.GetDirectories(from)) CopyTree(d, Path.Combine(to, Path.GetFileName(d)));
+    }
+    // A CMake build folder remembers its source's path: after the whole folder moved, start it over.
+    static void DropMovedCache(string src)
+    {
+        string build = Path.Combine(src, @"out\build\win-amd64"), cache = Path.Combine(build, "CMakeCache.txt");
+        try
+        {
+            var home = File.Exists(cache) ? File.ReadLines(cache).FirstOrDefault(l => l.StartsWith("CMAKE_HOME_DIRECTORY:INTERNAL=")) : null;
+            if (home == null) return;
+            string was = Path.GetFullPath(home.Substring(home.IndexOf('=') + 1)).TrimEnd('\\');
+            if (string.Equals(was, Path.GetFullPath(src).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return;
+            File.Delete(cache);
+            if (Directory.Exists(Path.Combine(build, "CMakeFiles"))) Directory.Delete(Path.Combine(build, "CMakeFiles"), true);
+        }
+        catch { }
     }
     static void MoveTree(string from, string to)
     {
@@ -850,6 +980,15 @@ class Setup : Form
                     packages.Add(new Package { File = f, Name = name.Length > 0 ? name : Path.GetFileName(f) });
             }
         }
+        MarkDlc();
+        if (packages.Count == 0)
+            dlcList.Items.Add(dir.Length == 0 ? "Choose the folder with your DLC packages." : "No DLC packages of this game there.");
+        else if (!File.Exists(GameExe))
+            dlcList.Items.Add("They can be installed once the game is built.");
+        Refresh2();
+    }
+    void MarkDlc()
+    {
         bool bundle = packages.Any(k => Path.GetFileName(k.File) == Bundle) || Directory.Exists(Path.Combine(ContentDir, Bundle));
         foreach (var k in packages)
         {
@@ -862,11 +1001,6 @@ class Setup : Form
         foreach (var k in packages)
             dlcList.Items.Add((k.State == DlcState.Installed ? "\u2714 " : k.State == DlcState.InBundle ? "\u2013 " : "\u2022 ") + k.Name +
                               (k.State == DlcState.Installed ? "  (installed)" : k.State == DlcState.InBundle ? "  (in Single Pack)" : ""));
-        if (packages.Count == 0)
-            dlcList.Items.Add(dir.Length == 0 ? "Choose the folder with your DLC packages." : "No DLC packages of this game there.");
-        else if (!File.Exists(GameExe))
-            dlcList.Items.Add("They can be installed once the game is built.");
-        Refresh2();
     }
 
     bool InstallDlc()
@@ -880,11 +1014,11 @@ class Setup : Form
             if (Run(Sdk, "vfs dump \"" + k.File + "\" \"" + dest + "\"", root) != 0)
             {
                 try { if (Directory.Exists(dest)) Directory.Delete(dest, true); } catch { }
-                Invoke(new Action(ScanDlc));
+                Ui(ScanDlc);
                 return false;
             }
         }
-        Invoke(new Action(ScanDlc));
+        Ui(ScanDlc);
         Log("DLC installed.");
         return true;
     }
