@@ -32,6 +32,9 @@ class OnechanbaraApp : public rex::app::TitleApp {
         {"gpu.anisotropic_override", "5"},             // 16x
         {"gpu.xenos.generate_missing_mips", "true"},   // the game ships textures without mips
         {"gpu.xenos.tiled_depth_resolve_fix", "true"}, // depth-of-field mask reads real depth
+        // The orb glow is a flat quad at ground height with no depth bias; on uneven ground the
+        // floor hid all or part of it. Bias only that vertex shader's draws toward the camera.
+        {"gpu.xenos.depth_bias_vertex_shaders", "1D105254AC07FFEB:-4:-1024"},
         // Draws whose pipeline is still compiling are skipped; with an empty shader cache that
         // left geometry missing for the rest of a mission. Compile in place instead.
         {"gpu.xenos.async_shader_compilation", "false"},

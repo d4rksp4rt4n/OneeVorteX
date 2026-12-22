@@ -205,6 +205,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `0006` adds `gpu.xenos.present_effect` (`bilinear`, `cas` or `fsr`), AMD FidelityFX CAS and FSR 1 presentation scaling ported from Xenia, with `present_cas_sharpness` and `present_fsr_sharpness_reduction`. D3D12 only.
   - `0007` makes the game use the high-performance GPU on laptops with integrated and discrete graphics, instead of the integrated one.
   - `0008` adds `gpu.xenos.skip_transfers_under_overwriting_rectangles` (on by default). The game clears each of its three 2x MSAA tiles with a rectangle drawn to a 4x MSAA view of the same EDRAM, and the SDK used to transfer the whole tile to that view just before the clear overwrote it. When a single rectangle draw is proven on the CPU to overwrite every bound render target in an area, that area is no longer transferred. D3D12 only, and only with `async_shader_compilation` off (the port's default). Measurements are in `bench/REPORT.md`.
+  - `0009` adds `gpu.xenos.depth_bias_vertex_shaders` (`hash:slope:units` entries), a polygon offset for the draws of the given guest vertex shaders. The game draws the glow under the experience orbs as a flat quad at ground height with no depth bias, so on uneven ground the floor hid all or part of it and it flickered as the camera moved. The port biases only that shader (`1D105254AC07FFEB:-4:-1024`). D3D12 only.
 
 - **`config/onechanbara.toml`**: Provides the default PC configuration:
   - 3x internal rendering resolution (2160p).
