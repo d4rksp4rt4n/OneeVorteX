@@ -1,0 +1,504 @@
+From 18e9d76eabea43e6df411a8e8cdd1f9f2e637672 Mon Sep 17 00:00:00 2001
+From: OneeVorteX <setup@oneevortex.invalid>
+Date: Mon, 21 Dec 2026 21:36:00 -0300
+Subject: [PATCH] gpu/d3d12: skip transfers under rectangles a draw overwrites
+
+Onechanbara clears each of its three 2x MSAA tiles with one rectangle drawn
+to a 4x MSAA view of the same EDRAM, so every tile transferred the whole
+2x depth and color to 4x just before the clear replaced them. At resolution
+scale 3 that was about 2.6 ms of GPU time a frame.
+
+When a draw is one rectangle from a rectangle list, its vertex shader runs
+on the CPU to find the pixels it covers with every sample, after the
+viewport, depth clipping and the scissors, less one pixel of margin. If
+every bound render target is fully written there (depth and stencil
+replaced with ALWAYS, all color components without blending, no alpha
+test, alpha to coverage or pixel kill, no culling or user clip planes),
+that area is excluded from the transfers like a resolve clear's. Anything
+not proven covered is still transferred.
+
+Only the D3D12 backend asks for it, and not with asynchronous pipeline
+creation, where the draw could be dropped after the transfers.
+gpu.xenos.skip_transfers_under_overwriting_rectangles turns it off.
+---
+ src/gpu/xenos/d3d12/command_processor.cpp     |   5 +
+ src/gpu/xenos/d3d12/render_target_cache.cpp   |   3 +-
+ src/gpu/xenos/d3d12/render_target_cache.h     |   5 +-
+ src/gpu/xenos/draw_extent_estimator.cpp       | 206 ++++++++++++++++++
+ src/gpu/xenos/draw_extent_estimator.h         |  34 +++
+ .../xenos/pipeline/render_target/cache.cpp    |  62 +++++-
+ src/gpu/xenos/pipeline/render_target/cache.h  |  24 ++
+ src/gpu/xenos/xenos_settings.h                |   3 +
+ 8 files changed, 338 insertions(+), 4 deletions(-)
+
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index 58860ad..2b905a0 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -2247,6 +2247,11 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
+   u32 normalized_color_mask =
+       pixel_shader ? draw_state::GetNormalizedColorMask(regs, pixel_shader->GetWritesColorTargets())
+                    : 0;
++  // With asynchronous pipeline creation, a draw may be dropped after the render targets are set
++  // up, which must then not skip transfers for the area it would have overwritten.
++  render_target_cache_->SetNextDrawWritesAllCoveredSamples(
++      !GetXenosSettings().async_shader_compilation.Get() &&
++      !(pixel_shader && pixel_shader->DoesKillPixels()));
+   if (!render_target_cache_->Update(is_rasterization_done, normalized_depth_control,
+                                     normalized_color_mask, *vertex_shader)) {
+     return false;
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.cpp b/src/gpu/xenos/d3d12/render_target_cache.cpp
+index 7f114ad..87c0e82 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.cpp
++++ b/src/gpu/xenos/d3d12/render_target_cache.cpp
+@@ -979,7 +979,8 @@ bool D3D12RenderTargetCache::Update(bool is_rasterization_done,
+     case Path::kHostRenderTargets: {
+       RenderTarget* const* depth_and_color_render_targets = GetLastUpdateAccumulatedRenderTargets();
+       PerformTransfersAndResolveClears(1 + xenos::kMaxColorRenderTargets,
+-                                       depth_and_color_render_targets, GetLastUpdateTransfers());
++                                       depth_and_color_render_targets, GetLastUpdateTransfers(),
++                                       nullptr, GetLastUpdateTransferCutout());
+       SetCommandListRenderTargets(depth_and_color_render_targets);
+     } break;
+     case Path::kPixelShaderInterlock: {
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.h b/src/gpu/xenos/d3d12/render_target_cache.h
+index f4f0bc7..301d201 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.h
++++ b/src/gpu/xenos/d3d12/render_target_cache.h
+@@ -609,8 +609,9 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+    * destination state is chosen if its use precedes the source use, otherwise the source state,
+    * matching the transfer order and avoiding a switch back and forth.
+    *
+-   * @param resolve_clear_rectangle The rectangle from PrepareHostRenderTargetsResolveClear, may be
+-   * null.
++   * @param resolve_clear_rectangle The rectangle from PrepareHostRenderTargetsResolveClear, or for
++   * a draw the area it overwrites from GetLastUpdateTransferCutout, excluded from the transfers.
++   * May be null.
+    */
+   void PerformTransfersAndResolveClears(
+       u32 render_target_count, RenderTarget* const* render_targets,
+diff --git a/src/gpu/xenos/draw_extent_estimator.cpp b/src/gpu/xenos/draw_extent_estimator.cpp
+index 03eacf0..db8b13a 100644
+--- a/src/gpu/xenos/draw_extent_estimator.cpp
++++ b/src/gpu/xenos/draw_extent_estimator.cpp
+@@ -12,6 +12,7 @@
+ #include <algorithm>
+ #include <bit>
+ #include <cfloat>
++#include <cmath>
+ #include <cstdint>
+ 
+ #include <rex/bit.h>
+@@ -275,4 +276,209 @@ u32 DrawExtentEstimator::EstimateMaxY(bool try_to_estimate_vertex_max_y,
+   return max_y;
+ }
+ 
++void DrawExtentEstimator::PositionExportSink::Export(xenos::ucode::ExportRegister export_register,
++                                                     const f32* value, u32 value_mask) {
++  if (export_register == xenos::ucode::ExportRegister::kVSPosition) {
++    for (u32 i = 0; i < 4; ++i) {
++      if (value_mask & (1u << i)) {
++        position_[i] = value[i];
++      }
++    }
++    position_mask_ |= value_mask & 0b1111;
++  } else if (export_register == xenos::ucode::ExportRegister::kVSPointSizeEdgeFlagKillVertex) {
++    if (value_mask & 0b0100) {
++      vertex_kill_ = std::bit_cast<u32>(value[2]);
++    }
++  }
++}
++
++std::optional<DrawExtentEstimator::PixelRectangle>
++DrawExtentEstimator::GetSingleRectangleFullCoverage(const Shader& vertex_shader) {
++  const xenos::RegisterFile& regs = register_file_;
++  auto vgt_draw_initiator = regs.Get<xenos::reg::VGT_DRAW_INITIATOR>();
++  if (vgt_draw_initiator.prim_type != xenos::PrimitiveType::kRectangleList ||
++      vgt_draw_initiator.num_indices != 3 ||
++      (vgt_draw_initiator.source_select != xenos::SourceSelect::kDMA &&
++       vgt_draw_initiator.source_select != xenos::SourceSelect::kAutoIndex)) {
++    return std::nullopt;
++  }
++  if (xenos::IsMajorModeExplicit(vgt_draw_initiator.major_mode, vgt_draw_initiator.prim_type) &&
++      regs.Get<xenos::reg::VGT_OUTPUT_PATH_CNTL>().path_select ==
++          xenos::VGTOutputPath::kTessellationEnable) {
++    return std::nullopt;
++  }
++  auto pa_su_sc_mode_cntl = regs.Get<xenos::reg::PA_SU_SC_MODE_CNTL>();
++  if (pa_su_sc_mode_cntl.cull_front || pa_su_sc_mode_cntl.cull_back ||
++      pa_su_sc_mode_cntl.poly_mode != xenos::PolygonModeEnable::kDisabled) {
++    return std::nullopt;
++  }
++  auto pa_cl_clip_cntl = regs.Get<xenos::reg::PA_CL_CLIP_CNTL>();
++  bool clipped = !pa_cl_clip_cntl.clip_disable;
++  if (clipped && pa_cl_clip_cntl.ucp_ena) {
++    return std::nullopt;
++  }
++  REX_ASSERT(vertex_shader.IsUcodeAnalyzed());
++  if (!ShaderInterpreter::CanInterpretShader(vertex_shader)) {
++    return std::nullopt;
++  }
++
++  const void* index_buffer = nullptr;
++  auto vgt_dma_size = regs.Get<xenos::reg::VGT_DMA_SIZE>();
++  xenos::Endian index_endian = vgt_dma_size.swap_mode;
++  bool index_32 = vgt_draw_initiator.index_size == xenos::IndexFormat::kInt32;
++  if (vgt_draw_initiator.source_select == xenos::SourceSelect::kDMA) {
++    if (vgt_dma_size.num_words < 3) {
++      return std::nullopt;
++    }
++    u32 index_buffer_base = regs[std::to_underlying(xenos::Register::VGT_DMA_BASE)];
++    if (index_32) {
++      index_buffer_base &= ~static_cast<u32>(sizeof(u32) - 1);
++    } else {
++      if (index_endian == xenos::Endian::k8in32) {
++        index_endian = xenos::Endian::k8in16;
++      } else if (index_endian == xenos::Endian::k16in32) {
++        index_endian = xenos::Endian::kNone;
++      }
++      index_buffer_base &= ~static_cast<u32>(sizeof(u16) - 1);
++    }
++    index_buffer = GetPhysicalToEndForRead(physical_memory_, index_buffer_base);
++    if (!index_buffer) {
++      return std::nullopt;
++    }
++  }
++  u32 reset_index = regs.Get<xenos::reg::VGT_MULTI_PRIM_IB_RESET_INDX>().reset_indx;
++  u32 index_offset = regs.Get<xenos::reg::VGT_INDX_OFFSET>().indx_offset;
++  u32 min_index = regs.Get<xenos::reg::VGT_MIN_VTX_INDX>().min_indx;
++  u32 max_index = regs.Get<xenos::reg::VGT_MAX_VTX_INDX>().max_indx;
++
++  auto pa_cl_vte_cntl = regs.Get<xenos::reg::PA_CL_VTE_CNTL>();
++  f32 scale_x =
++      pa_cl_vte_cntl.vport_x_scale_ena ? regs.Get<f32>(xenos::Register::PA_CL_VPORT_XSCALE) : 1.0f;
++  f32 offset_x = pa_cl_vte_cntl.vport_x_offset_ena
++                     ? regs.Get<f32>(xenos::Register::PA_CL_VPORT_XOFFSET)
++                     : 0.0f;
++  f32 scale_y =
++      pa_cl_vte_cntl.vport_y_scale_ena ? regs.Get<f32>(xenos::Register::PA_CL_VPORT_YSCALE) : 1.0f;
++  f32 offset_y = pa_cl_vte_cntl.vport_y_offset_ena
++                     ? regs.Get<f32>(xenos::Register::PA_CL_VPORT_YOFFSET)
++                     : 0.0f;
++  // Direct3D 10 pixel coordinates, the pixel centers at .5.
++  if (regs.Get<xenos::reg::PA_SU_VTX_CNTL>().pix_center == xenos::PixelCenter::kD3DZero) {
++    offset_x += 0.5f;
++    offset_y += 0.5f;
++  }
++  auto pa_sc_window_offset = regs.Get<xenos::reg::PA_SC_WINDOW_OFFSET>();
++  if (pa_su_sc_mode_cntl.vtx_window_offset_enable) {
++    offset_x += static_cast<f32>(pa_sc_window_offset.window_x_offset);
++    offset_y += static_cast<f32>(pa_sc_window_offset.window_y_offset);
++  }
++
++  f32 min_x = FLT_MAX, max_x = -FLT_MAX, min_y = FLT_MAX, max_y = -FLT_MAX;
++  shader_interpreter_.SetShader(vertex_shader);
++  PositionExportSink sink;
++  shader_interpreter_.SetExportSink(&sink);
++  bool proven = true;
++  for (u32 i = 0; i < 3 && proven; ++i) {
++    u32 vertex_index = i;
++    if (index_buffer) {
++      vertex_index = index_32 ? static_cast<const u32*>(index_buffer)[i]
++                              : static_cast<const u16*>(index_buffer)[i];
++      vertex_index = xenos::GPUSwap(vertex_index, index_endian) & 0xFFFFFF;
++      if (pa_su_sc_mode_cntl.multi_prim_ib_ena && vertex_index == reset_index) {
++        proven = false;
++        break;
++      }
++    }
++    vertex_index =
++        std::min(max_index, std::max(min_index, (vertex_index + index_offset) & 0xFFFFFF));
++    sink.Reset();
++    shader_interpreter_.GetTempRegisters()[0] = static_cast<f32>(vertex_index);
++    shader_interpreter_.Execute();
++    if (sink.GetVertexKill().has_value() &&
++        (sink.GetVertexKill().value() & ~(UINT32_C(1) << 31))) {
++      proven = false;
++      break;
++    }
++    if ((sink.GetPositionMask() & 0b1111) != 0b1111) {
++      proven = false;
++      break;
++    }
++    const f32* p = sink.GetPosition();
++    f32 x = p[0], y = p[1], z = p[2], w = p[3];
++    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(w)) {
++      proven = false;
++      break;
++    }
++    if (clipped && !(w > 0.0f && z >= 0.0f && z <= w)) {
++      // Possibly removed by the near or the far plane.
++      proven = false;
++      break;
++    }
++    if (!pa_cl_vte_cntl.vtx_xy_fmt) {
++      if (!(w > 0.0f)) {
++        proven = false;
++        break;
++      }
++      x /= w;
++      y /= w;
++    }
++    x = x * scale_x + offset_x;
++    y = y * scale_y + offset_y;
++    min_x = std::min(min_x, x);
++    max_x = std::max(max_x, x);
++    min_y = std::min(min_y, y);
++    max_y = std::max(max_y, y);
++  }
++  shader_interpreter_.SetExportSink(nullptr);
++  if (!proven) {
++    return std::nullopt;
++  }
++  if (clipped) {
++    // Clipping to the X and Y clip space bounds limits the area to the viewport.
++    f32 vp_x0 = offset_x - std::abs(scale_x), vp_x1 = offset_x + std::abs(scale_x);
++    f32 vp_y0 = offset_y - std::abs(scale_y), vp_y1 = offset_y + std::abs(scale_y);
++    min_x = std::max(min_x, vp_x0);
++    max_x = std::min(max_x, vp_x1);
++    min_y = std::max(min_y, vp_y0);
++    max_y = std::min(max_y, vp_y1);
++  }
++  // One pixel of margin on each side keeps host rasterization differences, such as how the half
++  // pixel offset is applied with resolution scaling, from leaving pixels uncovered.
++  f32 left_f = std::ceil(min_x) + 1.0f, right_f = std::floor(max_x) - 1.0f;
++  f32 top_f = std::ceil(min_y) + 1.0f, bottom_f = std::floor(max_y) - 1.0f;
++  i32 left = static_cast<i32>(std::clamp(left_f, 0.0f, 8192.0f));
++  i32 right = static_cast<i32>(std::clamp(right_f, 0.0f, 8192.0f));
++  i32 top = static_cast<i32>(std::clamp(top_f, 0.0f, 8192.0f));
++  i32 bottom = static_cast<i32>(std::clamp(bottom_f, 0.0f, 8192.0f));
++
++  // Scissors, as in EstimateMaxY.
++  auto pa_sc_window_scissor_tl = regs.Get<xenos::reg::PA_SC_WINDOW_SCISSOR_TL>();
++  auto pa_sc_window_scissor_br = regs.Get<xenos::reg::PA_SC_WINDOW_SCISSOR_BR>();
++  i32 scissor_left = static_cast<i32>(pa_sc_window_scissor_tl.tl_x);
++  i32 scissor_top = static_cast<i32>(pa_sc_window_scissor_tl.tl_y);
++  i32 scissor_right = static_cast<i32>(pa_sc_window_scissor_br.br_x);
++  i32 scissor_bottom = static_cast<i32>(pa_sc_window_scissor_br.br_y);
++  if (!pa_sc_window_scissor_tl.window_offset_disable) {
++    scissor_left += pa_sc_window_offset.window_x_offset;
++    scissor_right += pa_sc_window_offset.window_x_offset;
++    scissor_top += pa_sc_window_offset.window_y_offset;
++    scissor_bottom += pa_sc_window_offset.window_y_offset;
++  }
++  auto pa_sc_screen_scissor_tl = regs.Get<xenos::reg::PA_SC_SCREEN_SCISSOR_TL>();
++  auto pa_sc_screen_scissor_br = regs.Get<xenos::reg::PA_SC_SCREEN_SCISSOR_BR>();
++  scissor_left = std::max(scissor_left, static_cast<i32>(pa_sc_screen_scissor_tl.tl_x));
++  scissor_top = std::max(scissor_top, static_cast<i32>(pa_sc_screen_scissor_tl.tl_y));
++  scissor_right = std::min(scissor_right, static_cast<i32>(pa_sc_screen_scissor_br.br_x));
++  scissor_bottom = std::min(scissor_bottom, static_cast<i32>(pa_sc_screen_scissor_br.br_y));
++  left = std::max(left, scissor_left);
++  top = std::max(top, scissor_top);
++  right = std::min(right, scissor_right);
++  bottom = std::min(bottom, scissor_bottom);
++  if (left < 0 || top < 0 || right <= left || bottom <= top) {
++    return std::nullopt;
++  }
++  return PixelRectangle{static_cast<u32>(left), static_cast<u32>(top), static_cast<u32>(right),
++                        static_cast<u32>(bottom)};
++}
++
+ }  // namespace rex::gpu
+diff --git a/src/gpu/xenos/draw_extent_estimator.h b/src/gpu/xenos/draw_extent_estimator.h
+index 0b0062d..37f9834 100644
+--- a/src/gpu/xenos/draw_extent_estimator.h
++++ b/src/gpu/xenos/draw_extent_estimator.h
+@@ -48,7 +48,41 @@ class DrawExtentEstimator {
+    */
+   u32 EstimateMaxY(bool try_to_estimate_vertex_max_y, const Shader& vertex_shader);
+ 
++  /** Pixel rectangle, the end exclusive. */
++  struct PixelRectangle {
++    u32 left, top, right, bottom;
++  };
++
++  /**
++   * For a draw of a single rectangle from a rectangle list, returns the pixels it certainly
++   * covers with every sample, relative to the render target origin, after the viewport, depth
++   * clipping and the scissors. Returns nothing when that cannot be proven: the vertices can't be
++   * processed on the CPU, a user clip plane, culling or a polygon mode could drop it, or a vertex
++   * is killed.
++   *
++   * @param vertex_shader Vertex shader with analyzed ucode.
++   */
++  std::optional<PixelRectangle> GetSingleRectangleFullCoverage(const Shader& vertex_shader);
++
+  private:
++  class PositionExportSink : public ShaderInterpreter::ExportSink {
++   public:
++    void Export(xenos::ucode::ExportRegister export_register, const f32* value,
++                u32 value_mask) override;
++    void Reset() {
++      position_mask_ = 0;
++      vertex_kill_.reset();
++    }
++    u32 GetPositionMask() const { return position_mask_; }
++    const f32* GetPosition() const { return position_; }
++    const std::optional<u32>& GetVertexKill() const { return vertex_kill_; }
++
++   private:
++    f32 position_[4] = {};
++    u32 position_mask_ = 0;
++    std::optional<u32> vertex_kill_;
++  };
++
+   class PositionYExportSink : public ShaderInterpreter::ExportSink {
+    public:
+     void Export(xenos::ucode::ExportRegister export_register, const f32* value,
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
+index 4f14f18..9d1cce5 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.cpp
++++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
+@@ -339,11 +339,57 @@ void RenderTargetCache::BeginFrame() {
+   ResetAccumulatedRenderTargets();
+ }
+ 
++bool RenderTargetCache::AreBoundRenderTargetsOverwritten(
++    u32 depth_and_color_rts_used_bits, xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
++    u32 normalized_color_mask) const {
++  const xenos::RegisterFile& regs = GetRegisterFile();
++  // Alpha test and alpha to coverage drop samples.
++  auto rb_colorcontrol = regs.Get<xenos::reg::RB_COLORCONTROL>();
++  if ((rb_colorcontrol.alpha_test_enable &&
++       rb_colorcontrol.alpha_func != xenos::CompareFunction::kAlways) ||
++      rb_colorcontrol.alpha_to_mask_enable) {
++    return false;
++  }
++  if (depth_and_color_rts_used_bits & 1) {
++    // Depth and stencil both replaced wherever covered.
++    const xenos::reg::RB_DEPTHCONTROL& dc = normalized_depth_control;
++    if (!dc.z_enable || !dc.z_write_enable || dc.zfunc != xenos::CompareFunction::kAlways ||
++        !dc.stencil_enable || dc.stencilfunc != xenos::CompareFunction::kAlways ||
++        dc.stencilzpass != xenos::StencilOp::kReplace ||
++        regs.Get<xenos::reg::RB_STENCILREFMASK>().stencilwritemask != 0xFF) {
++      return false;
++    }
++    if (dc.backface_enable &&
++        (dc.stencilfunc_bf != xenos::CompareFunction::kAlways ||
++         dc.stencilzpass_bf != xenos::StencilOp::kReplace ||
++         regs.Get<xenos::reg::RB_STENCILREFMASK>(xenos::Register::RB_STENCILREFMASK_BF)
++                 .stencilwritemask != 0xFF)) {
++      return false;
++    }
++  }
++  for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
++    if (!(depth_and_color_rts_used_bits & (static_cast<u32>(1) << (1 + i)))) {
++      continue;
++    }
++    // All components written, the blending ONE, ZERO, ADD for color and alpha.
++    if (((normalized_color_mask >> (4 * i)) & 0b1111) != 0b1111 ||
++        (regs.Get<xenos::reg::RB_BLENDCONTROL>(xenos::reg::RB_BLENDCONTROL::kRTRegisterIndices[i])
++             .value &
++         0x1FFF1FFF) != 0x00010001) {
++      return false;
++    }
++  }
++  return true;
++}
++
+ bool RenderTargetCache::Update(bool is_rasterization_done,
+                                xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
+                                u32 normalized_color_mask, const Shader& vertex_shader) {
+   const xenos::RegisterFile& regs = GetRegisterFile();
+   bool interlock_barrier_only = GetPath() == Path::kPixelShaderInterlock;
++  bool draw_writes_all_covered_samples = next_draw_writes_all_covered_samples_;
++  next_draw_writes_all_covered_samples_ = false;
++  last_update_transfer_cutout_.reset();
+ 
+   auto rb_surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
+   xenos::MSAASamples msaa_samples = rb_surface_info.msaa_samples;
+@@ -551,13 +597,27 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+     }
+   }
+ 
++  // A draw overwriting every bound render target in an area, such as a clear the title draws as
++  // a rectangle, makes transferring the previous contents of that area unnecessary.
++  if (!interlock_barrier_only && draw_writes_all_covered_samples &&
++      settings_.skip_transfers_under_overwriting_rectangles.Get() &&
++      AreBoundRenderTargetsOverwritten(depth_and_color_rts_used_bits, normalized_depth_control,
++                                       normalized_color_mask)) {
++    if (auto coverage = draw_extent_estimator_.GetSingleRectangleFullCoverage(vertex_shader)) {
++      last_update_transfer_cutout_ =
++          Transfer::Rectangle{coverage->left, coverage->top, coverage->right - coverage->left,
++                              coverage->bottom - coverage->top};
++    }
++  }
++
+   // Transfers are assumed to succeed from here on, even if the implementation fails them.
+ 
+   for (u32 i = 0; i < edram_bases_sorted_count; ++i) {
+     const std::pair<u32, u32>& rt_base_index = edram_bases_sorted[i];
+     u32 rt_bit_index = rt_base_index.second;
+     ChangeOwnership(rt_keys[rt_bit_index], 0, rt_lengths_tiles[i],
+-                    interlock_barrier_only ? nullptr : &last_update_transfers_[rt_bit_index]);
++                    interlock_barrier_only ? nullptr : &last_update_transfers_[rt_bit_index],
++                    GetLastUpdateTransferCutout());
+   }
+ 
+   if (interlock_barrier_only) {
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
+index 0ac22e1..919bf55 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.h
++++ b/src/gpu/xenos/pipeline/render_target/cache.h
+@@ -137,6 +137,15 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+                       xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
+                       u32 normalized_color_mask, const Shader& vertex_shader);
+ 
++  /**
++   * Tells the next Update that the pixel stage of its draw writes every sample it covers: the
++   * pixel shader doesn't kill, and the draw is certain to be executed after Update. Update may
++   * then skip transfers for the area the draw is proven to overwrite. Reset by every Update.
++   */
++  void SetNextDrawWritesAllCoveredSamples(bool writes) {
++    next_draw_writes_all_covered_samples_ = writes;
++  }
++
+   /**
+    * Returns a mask where bit 0 is set when a depth render target is bound on the host and bits 1
+    * and up are set for bound color render targets. The mask has one bit per bound render target.
+@@ -433,6 +442,14 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+     return last_update_transfers_;
+   }
+ 
++  /**
++   * Returns the area of the last Update's render targets that its draw is proven to overwrite,
++   * to be excluded from the transfer rectangles, or null.
++   */
++  const Transfer::Rectangle* GetLastUpdateTransferCutout() const {
++    return last_update_transfer_cutout_ ? &*last_update_transfer_cutout_ : nullptr;
++  }
++
+   HostDepthStoreRenderTargetConstant GetHostDepthStoreRenderTargetConstant(
+       u32 pitch_tiles, bool msaa_2x_supported) const {
+     HostDepthStoreRenderTargetConstant constant;
+@@ -605,6 +622,13 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+   bool are_accumulated_render_targets_valid_ = false;
+   /** Transfer sources for each render target after an update, grouped by source. */
+   std::vector<Transfer> last_update_transfers_[1 + xenos::kMaxColorRenderTargets];
++  // True when every bound render target is fully written wherever the current draw covers.
++  bool AreBoundRenderTargetsOverwritten(u32 depth_and_color_rts_used_bits,
++                                        xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
++                                        u32 normalized_color_mask) const;
++
++  bool next_draw_writes_all_covered_samples_ = false;
++  std::optional<Transfer::Rectangle> last_update_transfer_cutout_;
+ };
+ 
+ }  // namespace rex::gpu
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index baab62a..a9a0f0d 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -85,6 +85,9 @@ class XenosSettings : public SettingOwner {
+               "Execute the unclipped draw vertex shader on the CPU");
+   REX_SETTING(bool, execute_unclipped_draw_vs_on_cpu_with_scissor, false,
+               "Execute the unclipped draw vertex shader on the CPU with scissor");
++  REX_SETTING(bool, skip_transfers_under_overwriting_rectangles, true,
++              "Skip render target transfers for the area a single rectangle draw, such as a clear "
++              "drawn by the title, is proven on the CPU to overwrite in full");
+   REX_SETTING(bool, clear_memory_page_state, true,
+               "Refresh the page valid state from GPU written memory at frame end. Turning it off "
+               "lowers CPU cost but may break memory coherency");
+-- 
+2.56.0.windows.2
+

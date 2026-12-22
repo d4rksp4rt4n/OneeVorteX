@@ -6,6 +6,8 @@ codegen.out
 *.log
 run*.out
 run*.err
+# Benchmark captures: large traces and screenshots of the game
+bench/results/
 
 # Setup launcher build output (shared on the Releases page)
 setup/*.exe
