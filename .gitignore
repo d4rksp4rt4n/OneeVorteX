@@ -11,3 +11,4 @@ bench/results/
 
 # Setup launcher build output (shared on the Releases page)
 setup/*.exe
+setup/*.zip
