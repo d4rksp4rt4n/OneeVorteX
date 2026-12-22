@@ -31,5 +31,5 @@ endif ()
 rexglue_setup_target(onechanbara)
 target_link_libraries(onechanbara PRIVATE onechanbara_common)
 if (WIN32)
-  target_link_libraries(onechanbara PRIVATE bcrypt)  # launcher: SHA-1 of default.xex
+  target_link_libraries(onechanbara PRIVATE bcrypt winhttp)  # launcher: SHA-1 of default.xex, update check
 endif ()

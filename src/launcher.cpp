@@ -12,6 +12,7 @@
 #include <initializer_list>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -21,7 +22,9 @@
 
 #include <windows.h>
 #include <bcrypt.h>
+#include <shellapi.h>
 #include <shobjidl.h>
+#include <winhttp.h>
 
 #include <imgui.h>
 
@@ -142,6 +145,79 @@ std::optional<fs::path> Browse(bool folder) {
   }
   if (SUCCEEDED(init)) CoUninitialize();
   return result;
+}
+
+// The commit checked out in the source folder the game was built in, or "" (a copy without .git).
+// ponytail: the source's commit, not the build's: after an update whose build failed there is no
+// notice. Stamp the commit into the exe if that matters.
+std::string SourceCommit() {
+  std::error_code ec;
+  for (fs::path dir = ExeDir(); !dir.empty(); dir = dir.parent_path()) {
+    if (fs::exists(dir / "onechanbara_manifest.toml", ec)) {
+      std::string head, line;
+      std::getline(std::ifstream(dir / ".git" / "HEAD"), head);
+      if (head.starts_with("ref: ")) {
+        const std::string ref = head.substr(5);
+        head.clear();
+        if (!std::getline(std::ifstream(dir / ".git" / ref), head)) {
+          std::ifstream packed(dir / ".git" / "packed-refs");
+          while (std::getline(packed, line))
+            if (line.ends_with(" " + ref)) head = line.substr(0, 40);
+        }
+      }
+      const bool valid = head.size() == 40 && std::ranges::all_of(head, [](char ch) {
+        return std::isxdigit(u8(ch)) != 0;
+      });
+      return valid ? head : std::string();
+    }
+    if (dir == dir.parent_path()) break;
+  }
+  return {};
+}
+
+// The body of a page of api.github.com, or "" on any failure (offline, rate limited, 404).
+std::string GitHubGet(const std::wstring& path) {
+  std::string body;
+  HINTERNET session = WinHttpOpen(L"OneeVorteX-launcher", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (session) WinHttpSetTimeouts(session, 5000, 5000, 5000, 5000);
+  HINTERNET connection =
+      session ? WinHttpConnect(session, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0) : nullptr;
+  HINTERNET request = connection ? WinHttpOpenRequest(connection, L"GET", path.c_str(), nullptr,
+                                                      WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                                      WINHTTP_FLAG_SECURE)
+                                 : nullptr;
+  DWORD status = 0, size = sizeof(status);
+  if (request && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0) &&
+      WinHttpReceiveResponse(request, nullptr) &&
+      WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr,
+                          &status, &size, nullptr) &&
+      status == 200) {
+    char chunk[8192];
+    DWORD read = 0;
+    while (body.size() < (1 << 20) && WinHttpReadData(request, chunk, sizeof(chunk), &read) && read)
+      body.append(chunk, read);
+  }
+  if (request) WinHttpCloseHandle(request);
+  if (connection) WinHttpCloseHandle(connection);
+  if (session) WinHttpCloseHandle(session);
+  return body;
+}
+
+// Sets the flag if GitHub's main branch has commits the source folder lacks. The thread is not
+// waited for, so a slow network never delays Play.
+std::shared_ptr<std::atomic<bool>> CheckForUpdate() {
+  auto available = std::make_shared<std::atomic<bool>>(false);
+  std::thread([available] {
+    const std::string commit = SourceCommit();
+    if (commit.empty()) return;
+    // Page 2 leaves out the list of changed files, which can be large.
+    const std::string body =
+        GitHubGet(L"/repos/d4rksp4rt4n/OneeVorteX/compare/" +
+                  std::wstring(commit.begin(), commit.end()) + L"...main?per_page=1&page=2");
+    *available = body.find("\"status\":\"ahead\"") != std::string::npos;
+  }).detach();
+  return available;
 }
 
 // A background task with progress the dialog polls every frame.
@@ -389,6 +465,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
                      ImGuiWindowFlags_NoSavedSettings);  // height 0: fits the content
     const bool busy = game_job_.busy || dlc_job_.busy;
     DrawHeader();
+    DrawUpdate(busy);
     DrawGameData(busy);
     DrawDlc(busy);
     DrawGraphics();
@@ -437,6 +514,38 @@ class LauncherDialog final : public rex::ui::DialogBase {
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 14 * s_);
     ImGui::TextColored(kDim, "Onechanbara: Bikini Samurai Squad");
     ImGui::Dummy({0, 2 * s_});
+  }
+
+  // Updating rebuilds the game, which the setup does with the game closed.
+  void DrawUpdate(bool busy) {
+    if (!*update_available_) return;
+    if (!setup_searched_) {
+      setup_searched_ = true;
+      setup_ = FindNear([](const fs::directory_entry& e) {
+        return e.is_regular_file() && IContains(Utf8(e.path().filename()), "onee") &&
+               IContains(Utf8(e.path().filename()), "setup") &&
+               IContains(Utf8(e.path().extension()), ".exe");
+      });
+    }
+    const float y = ImGui::GetCursorPosY();
+    ImGui::SetCursorPosY(y + ImGui::GetStyle().FramePadding.y);  // level with the button
+    Status(kWarn, "Game update available: open the setup and press Set up and build.");
+    ImGui::SameLine();
+    ImGui::SetCursorPosY(y);
+    ImGui::BeginDisabled(busy);
+    if (ImGui::Button(setup_.empty() ? "Download the setup" : "Open the setup")) {
+      const std::wstring target = setup_.empty()
+                                      ? L"https://github.com/d4rksp4rt4n/OneeVorteX/releases/latest"
+                                      : setup_.wstring();
+      const std::wstring folder = setup_.parent_path().wstring();
+      if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", target.c_str(), nullptr,
+                                                  folder.empty() ? nullptr : folder.c_str(),
+                                                  SW_SHOWNORMAL)) > 32)
+        choice = false;
+      else
+        error_ = "Could not open the setup.";
+    }
+    ImGui::EndDisabled();
   }
 
   void Section(const char* title) {
@@ -721,6 +830,9 @@ class LauncherDialog final : public rex::ui::DialogBase {
   bool mips_ = true, vsync_ = true, fullscreen_ = true, spacing_ = true, dof_ = true,
        keyboard_ = false, show_launcher_ = true;
   std::string error_;
+  std::shared_ptr<std::atomic<bool>> update_available_ = CheckForUpdate();
+  bool setup_searched_ = false;
+  fs::path setup_;
   float s_ = 1;
   ImFont* regular_ = nullptr;
   ImFont* bold_ = nullptr;

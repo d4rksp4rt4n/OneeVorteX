@@ -139,6 +139,13 @@ Press **Play**. The options are saved to `onechanbara.toml` next to the game whe
 finish the setup. **Game launcher** opens the game's own launcher with the same options. **Desktop shortcut**
 puts an OneeVorteX icon on your desktop that starts the game.
 
+### Updates
+
+When there is a newer version of the port on GitHub, the setup and the game's launcher say *Game update
+available*. **Open the setup** in the launcher closes the game and starts the setup; press **Set up and
+build** there to download the changes and rebuild. To check, both ask GitHub's public API when they open,
+sending only the commit your copy is at. Offline, nothing is shown.
+
 ### Keyboard controls
 
 With *Keyboard as controller* on, the keyboard acts as an Xbox 360 controller:
