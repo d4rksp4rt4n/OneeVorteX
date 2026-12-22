@@ -1,8 +1,8 @@
-# Performance de OneeVorteX: diagnóstico e medições (2026-12-21)
+# Performance de OneeVorteX: diagnóstico e medições (2026-12-21 e 22)
 
 Máquina: i7-13700K, RTX 4070 SUPER (driver 621.01), monitor 1920x1080 a 144 Hz, Windows 10.
 Build medido: RelWithDebInfo (o que o setup distribui), SDK 0.13.1 com os patches 0001-0007
-(e o 0008 nas medições marcadas "com").
+(e o 0008 nas medições marcadas "com"; a seção do patch 0010 usa 0001-0009 como base).
 Ferramentas: PresentMon 2.6.1 (`bench/run.ps1`, `bench/stats.py`), CPU por thread
 (`bench/threads.ps1`), WPR/xperf (perfil de CPU com símbolos do pdb) e logs de diagnóstico
 temporários no SDK, já removidos. Os CSVs ficam em `bench/results/`.
@@ -46,6 +46,47 @@ draw poderia ser descartado depois das cópias. O setting
 **Validação.** A imagem no combate, com depth of field ligado, foi conferida pelo usuário sem
 defeitos. Os outros estágios ainda não foram conferidos. O patch aplica limpo sobre o 0007 e
 reproduz a mesma árvore; o SDK instalado em `tools/rexglue-src/out/install` foi atualizado.
+
+## Otimização implementada: patch 0010 do SDK (modo Ecstasy)
+
+`patches/0010-gpu-d3d12-reload-only-the-resolved-rows-of-scaled-te.patch`
+
+**Problema.** No Ecstasy, o blur copia cada tile para a memória e o lê de volta várias vezes.
+Cada cópia (resolve) cobre um terço de uma textura 1280x720, mas invalidava a textura inteira,
+e o SDK a recarregava toda. Contagem por frame, com logs temporários:
+
+| | Normal | Ecstasy |
+|---|---|---|
+| Resolves | 30 | 52 |
+| Carregamentos de textura | 9-12 | 21-24 |
+| Da mesma textura, no mesmo frame | 2-5 | 11-14 |
+
+**Solução.** Só os resolves escrevem no buffer escalado. O cache de texturas guarda os últimos 64
+e recarrega apenas as linhas de tiles 32x32 que eles tocaram desde o último carregamento. Vale
+para texturas 2D tiled de um nível, sem compressão e a partir de 32 bits por bloco, em que essas
+linhas são contíguas (conferido com a fórmula de endereço; com 8 e 16 bits não são). Qualquer
+outro caso recarrega tudo. `gpu.xenos.partial_resolved_texture_reload = false` desliga.
+
+**Medição.** Uma DLL temporária alternou a otimização a cada 4 s na mesma cena, em escala 3, com
+depth of field desligado. São 79 pares de trechos vizinhos, com mediana de 3,3 ms a menos:
+
+| Ecstasy | GPU sem | GPU com | FPS sem → com |
+|---|---|---|---|
+| Parada | 18,9 ms | 16,7 ms | ~52 → ~60 |
+| Trechos pesados | ~26 ms | ~22 ms | ~38 → ~46 |
+
+O usuário não viu diferença na imagem durante a alternância.
+
+**O que sobra.** No Ecstasy a carga alterna entre dois níveis, 45 e 60 cópias de tile por frame,
+que custam ~17 e ~22 ms já com o patch. Os 15 a mais são outro passe em tiles do próprio jogo, e
+acompanham os inimigos: nas capturas do PIX em Ecstasy, os 2 frames sem inimigos têm 45 e os 5 com
+inimigos têm 60. Andar sem inimigos mantém 60 FPS, e sair do Ecstasy normaliza o FPS mesmo com
+eles (observação do usuário). O que esse passe desenha não foi identificado.
+
+**Testado e descartado.** A correção de depth of field (patch 0003) copia o depth do tile a cada
+resolve de cor: 25 a 34 cópias por frame no Ecstasy, e só 3 são lidas. Pular as repetidas com o
+depth intacto eliminou só 6, porque cada passe limpa o depth de novo, e economizou 0,3 a 0,4 ms.
+Não compensou o código a mais.
 
 ## Diagnóstico: em combate o gargalo é a GPU, por causa da escala de resolução
 
@@ -163,7 +204,8 @@ Cada draw foi classificado pelo modo como recebe seus parâmetros:
 - NVIDIA app: o perfil do jogo foi trocado para "Taxa de atualização fixa" durante o teste. Pode
   voltar a G-SYNC: com escala 2 o VRR é inofensivo, e com quedas abaixo de 60 ele ajuda.
 - `tools/rexglue-src`: o patch 0008 virou um commit no branch local, e os logs de diagnóstico
-  foram removidos. A pasta do jogo e o SDK instalado têm a DLL com o 0008. A mudança de DRED
+  foram removidos. Os patches 0009 e 0010 também são commits lá. A pasta do jogo e o SDK
+  instalado têm a DLL com todos. A mudança de DRED
   que já estava sem commit (`d3d12_provider.cpp`, `d3d12_settings.h`) continua sem commit.
 - `onechanbara.toml` está com `present_effect = 'bilinear'` e `swap_post_effect = 'none'` (eram
   FSR e FXAA extreme; a cópia anterior está em `onechanbara.toml.pre-fxaa`).
@@ -179,4 +221,6 @@ Cada draw foi classificado pelo modo como recebe seus parâmetros:
   GPUs mais fracas não foram testadas.
 - O patch 0008 foi medido em 3+3 rodadas no modo demonstração e em uma rodada no combate. A
   imagem só foi conferida no combate das estacas; os demais estágios ainda não.
+- O patch 0010 foi medido em uma gravação de 7 minutos, em um estágio, com a alternância
+  automática. As cenas pesadas variam entre trechos vizinhos, então o ganho delas é aproximado.
 - Os números de CPU do WPR são aproximados (o próprio WPR consome CPU enquanto grava).

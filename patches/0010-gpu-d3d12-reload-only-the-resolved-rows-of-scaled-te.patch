@@ -1,0 +1,231 @@
+From 2963c79b9d966a011de31b2f712b4b79c8fa4e55 Mon Sep 17 00:00:00 2001
+From: OneeVorteX <setup@oneevortex.invalid>
+Date: Mon, 21 Dec 2026 23:54:46 -0300
+Subject: [PATCH] gpu/d3d12: reload only the resolved rows of scaled textures
+
+Onechanbara renders in three tiles and, in Ecstasy mode, resolves each tile
+and samples it again several times for its blur. Each resolve covers a third
+of a 1280x720 texture, but invalidated all of it, so the whole texture was
+converted from the scaled resolve buffer about 20 times a frame.
+
+Only resolves write the scaled resolve buffer, so the texture cache now
+remembers the latest ones, and a texture that was loaded before converts and
+copies only the rows of 32x32 block tiles they touched since. This needs one
+tiled 2D level from 32 bits per block, where such rows are contiguous.
+Anything else, or an invalidation without a resolve, still loads in full.
+
+At resolution scale 3 in Ecstasy mode this saves 2.2 ms of GPU time a frame
+standing still and about 4 ms in heavier scenes.
+gpu.xenos.partial_resolved_texture_reload turns it off.
+---
+ src/gpu/xenos/d3d12/texture_cache.cpp    | 33 +++++++++++++++++++++---
+ src/gpu/xenos/pipeline/texture/cache.cpp | 33 ++++++++++++++++++++++++
+ src/gpu/xenos/pipeline/texture/cache.h   | 19 ++++++++++++++
+ src/gpu/xenos/xenos_settings.h           |  3 +++
+ 4 files changed, 84 insertions(+), 4 deletions(-)
+
+diff --git a/src/gpu/xenos/d3d12/texture_cache.cpp b/src/gpu/xenos/d3d12/texture_cache.cpp
+index 5baaab1..492e7d9 100644
+--- a/src/gpu/xenos/d3d12/texture_cache.cpp
++++ b/src/gpu/xenos/d3d12/texture_cache.cpp
+@@ -1540,6 +1540,28 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+     loop_level_last = level_stored_last;
+   }
+ 
++  // Rows of 32x32 block tiles are contiguous from 32 bits per block, so if resolves changed only
++  // some of them, only those are loaded, as if they were a texture of their own.
++  u32 base_y = 0;
++  u32 base_height = height;
++  u32 base_guest_offset = 0;
++  u32 resolved_start, resolved_end;
++  if (load_base && !load_mips && level_packed != 0 && texture_key.tiled && !is_3d_tiling &&
++      array_size == 1 && block_width == 1 && block_height == 1 && bytes_per_block >= 4 &&
++      GetBaseResolvedSinceLoad(texture, resolved_start, resolved_end)) {
++    u32 tile_row_bytes = guest_layout.base.row_pitch_bytes * xenos::kTextureTileWidthHeight;
++    u32 tile_row_first = resolved_start / tile_row_bytes;
++    base_y = tile_row_first * xenos::kTextureTileWidthHeight;
++    if (base_y < height) {
++      u32 tile_row_end = (resolved_end + (tile_row_bytes - 1)) / tile_row_bytes;
++      base_height = std::min(tile_row_end * xenos::kTextureTileWidthHeight, height) - base_y;
++      base_guest_offset =
++          tile_row_first * tile_row_bytes * (texture_resolution_scale_x * texture_resolution_scale_y);
++    } else {
++      base_y = 0;
++    }
++  }
++
+   bool host_block_compressed = kHostFormats[static_cast<u32>(guest_format)].is_block_compressed &&
+                                !IsDecompressionNeeded(texture_key);
+   u32 host_block_width = host_block_compressed ? block_width : 1;
+@@ -1572,7 +1594,8 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+       level_host_layer_layout.Footprint.Depth = guest_layout_packed.z_extent;
+     } else {
+       level_host_layer_layout.Footprint.Width = std::max(width >> level, static_cast<u32>(1));
+-      level_host_layer_layout.Footprint.Height = std::max(height >> level, static_cast<u32>(1));
++      level_host_layer_layout.Footprint.Height =
++          is_base ? base_height : std::max(height >> level, static_cast<u32>(1));
+       level_host_layer_layout.Footprint.Depth = std::max(depth >> level, static_cast<u32>(1));
+     }
+     level_host_layer_layout.Footprint.Width =
+@@ -1683,7 +1706,7 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+ 
+     if (texture_resolution_scaled) {
+       // The offset is applied in the buffer, as some hardware cannot address over 512 MB as R32.
+-      load_constants.guest_offset = 0;
++      load_constants.guest_offset = is_base ? base_guest_offset : 0;
+     } else {
+       load_constants.guest_offset = guest_address;
+     }
+@@ -1712,7 +1735,7 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+       level_depth = level_guest_layout.z_extent;
+     } else {
+       level_width = std::max(width >> level, static_cast<u32>(1));
+-      level_height = std::max(height >> level, static_cast<u32>(1));
++      level_height = is_base ? base_height : std::max(height >> level, static_cast<u32>(1));
+       level_depth = std::max(depth >> level, static_cast<u32>(1));
+     }
+     load_constants.size_blocks[0] =
+@@ -1803,7 +1826,9 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+       source_box_ptr = nullptr;
+     }
+     for (u32 layer = 0; layer < array_size; ++layer) {
+-      command_list.D3DCopyTextureRegion(&location_dest, 0, 0, 0, &location_source, source_box_ptr);
++      command_list.D3DCopyTextureRegion(&location_dest, 0,
++                                        level ? 0 : base_y * texture_resolution_scale_y, 0,
++                                        &location_source, source_box_ptr);
+       location_dest.SubresourceIndex += texture_level_count;
+       location_source.PlacedFootprint.Offset += host_layer_size;
+     }
+diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
+index 556a762..040e175 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.cpp
++++ b/src/gpu/xenos/pipeline/texture/cache.cpp
+@@ -158,6 +158,8 @@ void TextureCache::MarkRangeAsResolved(u32 start_unscaled, u32 length_unscaled)
+       scaled_resolve_pages_[i] |= add_bits;
+       scaled_resolve_pages_l2_[i >> 6] |= UINT64_C(1) << (i & 63);
+     }
++    scaled_resolve_history_[scaled_resolve_count_++ % scaled_resolve_history_.size()] = {
++        start_unscaled, start_unscaled + length_unscaled};
+   }
+ 
+   // Toggling a texture between scaled and unscaled relies on this invalidation.
+@@ -250,6 +252,9 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
+                                              pending_load.load_mips)) {
+     return false;
+   }
++  if (pending_load.load_base) {
++    texture.SetBaseLoadResolveCount(scaled_resolve_count_);
++  }
+ 
+   // Scaled resolves are watched too, to detect CPU reuse of the memory.
+   texture.UpdateAndWatch(GetSharedMemory().AcquireLock());
+@@ -728,6 +733,34 @@ bool TextureCache::LoadTextureData(Texture& texture) {
+   return CommitPreparedTextureLoad(pending_load);
+ }
+ 
++bool TextureCache::GetBaseResolvedSinceLoad(const Texture& texture, u32& start_out,
++                                            u32& end_out) const {
++  u64 resolve_index = texture.GetBaseLoadResolveCount();
++  if (!settings_.partial_resolved_texture_reload.Get() || !texture.GetKey().scaled_resolve ||
++      resolve_index == UINT64_MAX ||
++      scaled_resolve_count_ - resolve_index > scaled_resolve_history_.size()) {
++    return false;
++  }
++  u32 base_start = texture.GetKey().base_page << 12;
++  u32 base_end = base_start + texture.GetGuestBaseSize();
++  u32 start = UINT32_MAX, end = 0;
++  for (; resolve_index < scaled_resolve_count_; ++resolve_index) {
++    const std::pair<u32, u32>& resolve =
++        scaled_resolve_history_[resolve_index % scaled_resolve_history_.size()];
++    if (resolve.first < base_end && resolve.second > base_start) {
++      start = std::min(start, std::max(resolve.first, base_start) - base_start);
++      end = std::max(end, std::min(resolve.second, base_end) - base_start);
++    }
++  }
++  // Invalidated by something other than a resolve.
++  if (start >= end) {
++    return false;
++  }
++  start_out = start;
++  end_out = end;
++  return true;
++}
++
+ void TextureCache::GetTextureKeyFromFetchConstant(const xenos::TextureFetch& fetch,
+                                                   TextureKey& key_out,
+                                                   u8* swizzled_signs_out) const {
+diff --git a/src/gpu/xenos/pipeline/texture/cache.h b/src/gpu/xenos/pipeline/texture/cache.h
+index e847b2f..e2c179b 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.h
++++ b/src/gpu/xenos/pipeline/texture/cache.h
+@@ -18,6 +18,7 @@
+ #include <memory>
+ #include <type_traits>
+ #include <unordered_map>
++#include <utility>
+ #include <vector>
+ 
+ #include <rex/assert.h>
+@@ -218,6 +219,10 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+     }
+     void UpdateAndWatch(const ScopeGuard& watch_lock);
+ 
++    /** Count of scaled resolves done when the base was last loaded, UINT64_MAX if it never was. */
++    u64 GetBaseLoadResolveCount() const { return base_load_resolve_count_; }
++    void SetBaseLoadResolveCount(u64 count) { base_load_resolve_count_ = count; }
++
+     void WatchCallback(bool is_mip);
+ 
+     /** Updates the last usage and moves the texture to the end of the LRU usage queue. */
+@@ -249,6 +254,7 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+     Texture* used_next_;
+     bool in_usage_list_;
+     bool force_load_3d_tiling_ = false;
++    u64 base_load_resolve_count_ = UINT64_MAX;
+ 
+     // Accessed within the global critical region to synchronize with shared memory.
+     bool base_outdated_ = false;
+@@ -444,6 +450,15 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+    */
+   virtual bool LoadHostTextureDataFromResidentMemory(Texture& texture, bool load_base,
+                                                      bool load_mips) = 0;
++  /**
++   * Gets the part of the base level of a scaled texture that changed since it was last loaded. Only
++   * resolves write the scaled resolve memory, so the rest of the host texture is still current.
++   *
++   * @param start_out Receives the unscaled offset in bytes from the base of the texture.
++   * @param end_out Receives the unscaled end offset in bytes.
++   * @return False if the base must be loaded in full.
++   */
++  bool GetBaseResolvedSinceLoad(const Texture& texture, u32& start_out, u32& end_out) const;
+ 
+   /**
+    * Converts a texture fetch constant to a texture key, normalizing and validating the values or
+@@ -529,6 +544,10 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+ 
+   SharedMemory::GlobalWatchHandle scaled_resolve_global_watch_handle_ = nullptr;
+ 
++  /** Unscaled start and end of the latest scaled resolves, indexed by their number modulo size. */
++  std::array<std::pair<u32, u32>, 64> scaled_resolve_history_;
++  u64 scaled_resolve_count_ = 0;
++
+   u64 current_submission_index_ = 0;
+   u64 current_submission_time_ = 0;
+ 
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index 1bbf5f1..2d18220 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -88,6 +88,9 @@ class XenosSettings : public SettingOwner {
+   REX_SETTING(bool, skip_transfers_under_overwriting_rectangles, true,
+               "Skip render target transfers for the area a single rectangle draw, such as a clear "
+               "drawn by the title, is proven on the CPU to overwrite in full");
++  REX_SETTING(bool, partial_resolved_texture_reload, true,
++              "When a resolve overwrites only a part of a resolution scaled texture, such as one "
++              "tile of a frame, reload only the rows it covers");
+   REX_SETTING(bool, clear_memory_page_state, true,
+               "Refresh the page valid state from GPU written memory at frame end. Turning it off "
+               "lowers CPU cost but may break memory coherency");
+-- 
+2.56.0.windows.2
+
