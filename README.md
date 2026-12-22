@@ -33,6 +33,9 @@ performance optimizations, and PC-specific quality-of-life features.
 ### Performance Improvements
 - **Consistent 60 FPS:** Improved frame pacing eliminates accumulated
   timer delays, maintaining the game's intended 60 FPS update rate.
+- **Faster high resolutions:** The SDK no longer copies each frame tile into the
+  buffer the game is about to clear. At 2160p this saves about 2.6 ms of GPU
+  time per frame: about 59 FPS instead of 52 on an RTX 4070 SUPER.
 
 ### Quality of Life
 - **No storage selection prompt:** Skips the original Xbox 360 storage-device
@@ -201,6 +204,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `0005` logs an invalid resolve sample selection once instead of on every resolve; the game does it about 1600 times a second in some scenes.
   - `0006` adds `gpu.xenos.present_effect` (`bilinear`, `cas` or `fsr`), AMD FidelityFX CAS and FSR 1 presentation scaling ported from Xenia, with `present_cas_sharpness` and `present_fsr_sharpness_reduction`. D3D12 only.
   - `0007` makes the game use the high-performance GPU on laptops with integrated and discrete graphics, instead of the integrated one.
+  - `0008` adds `gpu.xenos.skip_transfers_under_overwriting_rectangles` (on by default). The game clears each of its three 2x MSAA tiles with a rectangle drawn to a 4x MSAA view of the same EDRAM, and the SDK used to transfer the whole tile to that view just before the clear overwrote it. When a single rectangle draw is proven on the CPU to overwrite every bound render target in an area, that area is no longer transferred. D3D12 only, and only with `async_shader_compilation` off (the port's default). Measurements are in `bench/REPORT.md`.
 
 - **`config/onechanbara.toml`**: Provides the default PC configuration:
   - 3x internal rendering resolution (2160p).
