@@ -77,9 +77,14 @@ with tarfile.open(sys.argv[3]) as t:
 # The MSVC C++ runtime and Windows SDK, pinned to the versions the port is built with.
 if (-not (Test-Path "$tc\msvc\.done")) {
   Write-Host 'Downloading the MSVC runtime libraries and Windows SDK from Microsoft...'
-  if (Test-Path "$tc\msvc") { Remove-Item -Recurse -Force "$tc\msvc" }
-  & "$tc\xwin\xwin.exe" --accept-license --manifest-version 18 --sdk-version 10.0.26100 --crt-version 14.52 `
-    --cache-dir "$dl\xwin" --http-retry 3 -L warn splat --disable-symlinks --use-winsysroot-style --output "$tc\msvc"
+  # Microsoft's server sometimes drops the connection mid-file; the cache keeps finished files, so a rerun resumes.
+  foreach ($try in 1..3) {
+    if ($try -gt 1) { Write-Host "Connection dropped, retrying ($try of 3)..."; Start-Sleep 5 }
+    if (Test-Path "$tc\msvc") { Remove-Item -Recurse -Force "$tc\msvc" }
+    & "$tc\xwin\xwin.exe" --accept-license --manifest-version 18 --sdk-version 10.0.26100 --crt-version 14.52 `
+      --cache-dir "$dl\xwin" --http-retry 3 -L warn splat --disable-symlinks --use-winsysroot-style --output "$tc\msvc"
+    if (-not $LASTEXITCODE) { break }
+  }
   if ($LASTEXITCODE) { throw 'xwin failed.' }
   Remove-Item -Recurse -Force "$dl\xwin"
   New-Item "$tc\msvc\.done" | Out-Null
