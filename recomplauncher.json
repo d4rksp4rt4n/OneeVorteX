@@ -133,6 +133,18 @@
       "defaults": { "onechanbara/depth_of_field": "true" }
     },
     {
+      "id": "fov", "label": "Field of view", "group": "Graphics",
+      "help": "In percent of the game's own view. Higher shows more around the character.",
+      "slider": { "key": "onechanbara/fov_scale", "min": 50, "max": 150, "step": 5, "format": "%.0f" },
+      "defaults": { "onechanbara/fov_scale": "100" }
+    },
+    {
+      "id": "camera_speed", "label": "Camera speed", "group": "Game",
+      "help": "How fast the right stick turns the camera, in percent of the game's own speed.",
+      "slider": { "key": "onechanbara/camera_speed", "min": 50, "max": 200, "step": 10, "format": "%.0f" },
+      "defaults": { "onechanbara/camera_speed": "100" }
+    },
+    {
       "id": "spacing", "label": "Proportional text", "group": "Game",
       "help": "Even letter spacing in menus and subtitles instead of the console's fixed width.",
       "choices": [

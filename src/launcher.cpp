@@ -433,6 +433,8 @@ class LauncherDialog final : public rex::ui::DialogBase {
     fullscreen_ = Text("ui.fullscreen") == "true";
     spacing_ = Text("onechanbara.proportional_text") != "false";
     dof_ = Text("onechanbara.depth_of_field") != "false";
+    fov_ = std::clamp(std::atoi(Text("onechanbara.fov_scale").c_str()), 50, 150);
+    camera_speed_ = std::clamp(std::atoi(Text("onechanbara.camera_speed").c_str()), 50, 200);
     show_launcher_ = Text("onechanbara.show_launcher") != "false";
     keyboard_ = Text("hid.mnk_mode") == "true";
   }
@@ -671,7 +673,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
       ImGui::SetNextItemWidth(150 * s_);
       ImGui::SliderInt("Sharpness", upscale_ == 1 ? &fsr_sharpness_ : &cas_sharpness_, 0, 100,
                        "%d%%", ImGuiSliderFlags_AlwaysClamp);
-      ImGui::SetItemTooltip(upscale_ == 1 ? "FSR sharpening. 90% is AMD's default."
+      ImGui::SetItemTooltip(upscale_ == 1 ? "FSR sharpening. 90%% is AMD's default."
                                           : "Extra CAS sharpening on top of its own.");
     }
     static constexpr const char* kAa[] = {"Off", "FXAA", "FXAA extreme"};
@@ -682,12 +684,18 @@ class LauncherDialog final : public rex::ui::DialogBase {
     ImGui::SetItemTooltip("Less shimmer on distant surfaces.");
     ImGui::Checkbox("Depth of field", &dof_);
     ImGui::SetItemTooltip("The game's distance blur.");
+    ImGui::SetNextItemWidth(150 * s_);
+    ImGui::SliderInt("Field of view", &fov_, 50, 150, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SetItemTooltip("100%% is the game's own view; higher shows more around you.");
     ImGui::TableNextColumn();
     Section("DISPLAY AND INPUT");
     ImGui::Checkbox("Fullscreen", &fullscreen_);
     ImGui::Checkbox("VSync", &vsync_);
     ImGui::Checkbox("Proportional text spacing", &spacing_);
     ImGui::SetItemTooltip("Spaces letters by their width; off keeps the console's even spacing.");
+    ImGui::SetNextItemWidth(150 * s_);
+    ImGui::SliderInt("Camera speed", &camera_speed_, 50, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SetItemTooltip("How fast the right stick turns the camera. 100%% is the game's own speed.");
     ImGui::Checkbox("Keyboard as controller", &keyboard_);
     ImGui::Checkbox("Show this launcher at startup", &show_launcher_);
     ImGui::SetItemTooltip("Off: the game starts directly. Hold Shift while starting it to see this again.");
@@ -808,6 +816,8 @@ class LauncherDialog final : public rex::ui::DialogBase {
         !Set("ui.fullscreen", fullscreen_ ? "true" : "false") ||
         !Set("onechanbara.proportional_text", spacing_ ? "true" : "false") ||
         !Set("onechanbara.depth_of_field", dof_ ? "true" : "false") ||
+        !Set("onechanbara.fov_scale", std::to_string(fov_)) ||
+        !Set("onechanbara.camera_speed", std::to_string(camera_speed_)) ||
         !Set("onechanbara.show_launcher", show_launcher_ ? "true" : "false") ||
         !Set("hid.mnk_mode", keyboard_ ? "true" : "false") || !SaveConfig())
       return;
@@ -826,7 +836,8 @@ class LauncherDialog final : public rex::ui::DialogBase {
   std::array<char, 1024> iso_{}, dlc_{};
   std::vector<Package> packages_;
   Job game_job_, dlc_job_;
-  int scale_ = 2, aniso_ = 5, upscale_ = 0, aa_ = 0, fsr_sharpness_ = 90, cas_sharpness_ = 0;
+  int scale_ = 2, aniso_ = 5, upscale_ = 0, aa_ = 0, fsr_sharpness_ = 90, cas_sharpness_ = 0,
+      fov_ = 100, camera_speed_ = 100;
   bool mips_ = true, vsync_ = true, fullscreen_ = true, spacing_ = true, dof_ = true,
        keyboard_ = false, show_launcher_ = true;
   std::string error_;

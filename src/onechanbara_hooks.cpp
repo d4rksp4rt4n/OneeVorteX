@@ -153,10 +153,16 @@ PortSettings& Settings() {
 }
 namespace {
 std::atomic<bool> proportional_text{true};  // per glyph, so a plain load
+std::atomic<float> fov_scale{1};
+std::atomic<float> camera_speed{1};
 }  // namespace
 rex::Result<void> RegisterSettings(rex::SettingsRegistry& registry) {
   if (auto r = registry.Register(Settings()); !r) return r;
   static auto bound = Settings().proportional_text.Bind([](const bool& on) { proportional_text = on; });
+  static auto fov = Settings().fov_scale.Bind(
+      [](const i32& percent) { fov_scale = std::clamp(percent, 50, 150) / 100.0f; });
+  static auto turn = Settings().camera_speed.Bind(
+      [](const i32& percent) { camera_speed = std::clamp(percent, 50, 200) / 100.0f; });
   return {};
 }
 }  // namespace onechanbara
@@ -780,3 +786,25 @@ REX_MIDASM_HOOK(MessagePc, (PPCContext& c, u8* r13_host)) {
   c.r3.u64 = result;
 }
 REX_MIDASM_AT(MessagePc, 0x823F0148, before, ctx, r13);
+
+// Field of view: sub_8261A158 builds every camera's projection matrix (vertical FOV f1, aspect f2,
+// near f3, far f4). The renderer keeps the result and derives the rest from it, so culling follows.
+// Scale the angle's tangent, so the game's own zooms keep their proportions.
+REX_MIDASM_HOOK(FovScale, (PPCRegister& f1)) {
+  const float scale = onechanbara::fov_scale;
+  if (scale != 1) f1.f64 = f32(2 * std::atan(std::tan(f1.f64 / 2) * scale));
+}
+REX_MIDASM_AT(FovScale, 0x8261A1A8, before, f1);
+
+// Camera turning: with the right stick held sideways sub_822927E0 orbits the camera a fixed 0.02
+// rad per frame (f31), whatever the tilt; the game's own automatic swing uses up to 0.04, which is
+// why the setting stops at 200%. Up and down move the height, tilt and distance between their
+// limits in the other three (f12 is the frame step).
+REX_MIDASM_HOOK(CameraSpeed, (PPCRegister& f)) { f.f64 = f32(f.f64 * onechanbara::camera_speed); }
+REX_MIDASM_AT(CameraSpeed, 0x82292CF8, before, f31);
+REX_MIDASM_AT(CameraSpeed, 0x8228FBB8, before, f12);
+REX_MIDASM_AT(CameraSpeed, 0x8228FC4C, before, f12);
+REX_MIDASM_AT(CameraSpeed, 0x8228FDE0, before, f12);
+REX_MIDASM_AT(CameraSpeed, 0x8228FE74, before, f12);
+REX_MIDASM_AT(CameraSpeed, 0x8229000C, before, f12);
+REX_MIDASM_AT(CameraSpeed, 0x8229004C, before, f12);

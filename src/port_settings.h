@@ -14,6 +14,12 @@ class PortSettings final : public rex::SettingOwner {
               "Space letters by their width in the game's text (the console spaces them evenly)");
   REX_SETTING(bool, depth_of_field, true,
               "The game's depth of field, which blurs the distance; restart to apply");
+  REX_SETTING(i32, fov_scale, 100,
+              "Field of view in percent of the game's own; above 100 shows more around the character",
+              rex::Range{50, 150});
+  REX_SETTING(i32, camera_speed, 100,
+              "How fast the right stick turns the camera, in percent of the game's own speed",
+              rex::Range{50, 200});
   REX_SETTING(bool, show_launcher, true,
               "Open the launcher at startup; off starts the game directly (hold Shift or pass "
               "--launcher to see it again)");
