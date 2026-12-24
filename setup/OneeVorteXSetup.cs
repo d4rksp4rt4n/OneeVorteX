@@ -109,7 +109,7 @@ class NavButton : Button
 
 class Setup : Form
 {
-    public const string Version = "1.6";
+    public const string Version = "1.61";
     const string RepoUrl = "https://github.com/d4rksp4rt4n/OneeVorteX.git";
     // SHA-1 of the supported default.xex after its header (the header differs between dumps).
     const string XexImageSha1 = "CB2CED07372D5F55745F4666B7D5F073B2A948ED";
@@ -134,9 +134,9 @@ class Setup : Form
     readonly TextBox rootBox = new TextBox(), isoBox = new TextBox(), log = new TextBox();
     readonly Label tools = new Label(), source = new Label(), sdk = new Label(), game = new Label(), build = new Label();
     readonly RadioButton[] scale = { new RadioButton(), new RadioButton(), new RadioButton() };
-    readonly ComboBox filter = new ComboBox(), upscale = new ComboBox(), sharp = new ComboBox(), aa = new ComboBox();
+    readonly ComboBox filter = new ComboBox(), upscale = new ComboBox(), sharp = new ComboBox(), aa = new ComboBox(), fov = new ComboBox(), camSpeed = new ComboBox();
     int fsrSharp = 90, casSharp = 0;  // percent; the combo shows the one of the chosen upscaler
-    readonly Toggle mips = new Toggle(), vsync = new Toggle(), fullscreen = new Toggle(), spacing = new Toggle(), keyboard = new Toggle(), dof = new Toggle(), launcher = new Toggle();
+    readonly Toggle mips = new Toggle(), vsync = new Toggle(), fullscreen = new Toggle(), spacing = new Toggle(), keyboard = new Toggle(), dof = new Toggle(), wideCam = new Toggle(), launcher = new Toggle();
     readonly TextBox dlcBox = new TextBox();
     readonly ListBox dlcList = new ListBox();
     readonly FlatButton installDlc = new FlatButton();
@@ -266,6 +266,13 @@ class Setup : Form
         gameLauncher.LinkClicked += delegate { Launch("--launcher"); };
         shortcut.Text = "Desktop shortcut"; Link(shortcut, x2, y2);
         shortcut.LinkClicked += delegate { MakeShortcut(); };
+        y = Section("Camera", M, Math.Max(y, y2 + 26) + 13, CW);
+        DarkCombo(fov, new object[0]); Place(fov, M, y, 130);
+        Note("field of view; higher shows more around the character", y + 3, M + 140); y += 34;
+        DarkCombo(camSpeed, new object[0]); Place(camSpeed, M, y, 130);
+        Note("camera speed: how fast the right stick turns the camera", y + 3, M + 140); y += 38;
+        wideCam.Text = "Wider camera range"; Place(wideCam, M, y, 240);
+        Note("goes higher, and lower with a closer look up", y + 4, M + 250);
 
         // ---- Setup ----
         NewPage("Setup");
@@ -397,7 +404,7 @@ class Setup : Form
                 string release = GitHub("releases/latest");
                 var tag = Regex.Match(release, "\"tag_name\"\\s*:\\s*\"setup-v([0-9.]+)\"");
                 var page = Regex.Match(release, "\"html_url\"\\s*:\\s*\"(https://github.com/[^\"]+/releases/tag/[^\"]+)\"");
-                if (tag.Success && page.Success && new System.Version(tag.Groups[1].Value) > new System.Version(Version))
+                if (tag.Success && page.Success && Number(tag.Groups[1].Value) > Number(Version))
                 {
                     string url = page.Groups[1].Value, text = "Setup " + tag.Groups[1].Value + " is out: download it";
                     BeginInvoke(new Action(() => ShowUpdate(text, url)));
@@ -413,6 +420,11 @@ class Setup : Form
         });
         t.IsBackground = true;
         t.Start();
+    }
+    // Versions are decimal numbers: 1.6 < 1.61 < 1.7.
+    static decimal Number(string version)
+    {
+        return decimal.Parse(version, System.Globalization.CultureInfo.InvariantCulture);
     }
     static string GitHub(string path)
     {
@@ -1049,6 +1061,19 @@ class Setup : Form
         keyboard.Checked = Get(lines, "hid", "mnk_mode") == "true";
         dof.Checked = Get(lines, "onechanbara", "depth_of_field") != "false";
         launcher.Checked = Get(lines, "onechanbara", "show_launcher") != "false";
+        LoadPercent(fov, Get(lines, "onechanbara", "fov_scale"), 150);
+        LoadPercent(camSpeed, Get(lines, "onechanbara", "camera_speed"), 200);
+        wideCam.Checked = Get(lines, "onechanbara", "wide_camera_range") == "true";
+    }
+    // Fills a combo with 50% to max% in tens, plus the current value when the game's slider set one between.
+    static void LoadPercent(ComboBox c, string value, int max)
+    {
+        int v;
+        if (!int.TryParse(value, out v)) v = 100;
+        v = Math.Max(50, Math.Min(max, v));
+        c.Items.Clear();
+        foreach (int i in Enumerable.Range(5, max / 10 - 4).Select(i => i * 10).Union(new[] { v }).OrderBy(i => i)) c.Items.Add(i + "%");
+        c.SelectedItem = v + "%";
     }
     // Writes the options; returns an error message or null.
     string SaveOptions()
@@ -1074,6 +1099,9 @@ class Setup : Form
             Set(lines, "hid", "mnk_mode", keyboard.Checked ? "true" : "false");
             Set(lines, "onechanbara", "depth_of_field", dof.Checked ? "true" : "false");
             Set(lines, "onechanbara", "show_launcher", launcher.Checked ? "true" : "false");
+            Set(lines, "onechanbara", "fov_scale", fov.Text.TrimEnd('%'));
+            Set(lines, "onechanbara", "camera_speed", camSpeed.Text.TrimEnd('%'));
+            Set(lines, "onechanbara", "wide_camera_range", wideCam.Checked ? "true" : "false");
             Set(lines, "title", "game_root", "'" + root.Replace('\\', '/') + "'");
             File.WriteAllLines(ConfigFile, lines, new UTF8Encoding(false));
             return null;
