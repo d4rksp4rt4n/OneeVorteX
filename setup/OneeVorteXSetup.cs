@@ -23,8 +23,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyProduct("OneeVorteX")]
 [assembly: System.Reflection.AssemblyCompany("OneeVorteX project")]
 [assembly: System.Reflection.AssemblyCopyright("MIT License, github.com/d4rksp4rt4n/OneeVorteX")]
-[assembly: System.Reflection.AssemblyVersion(Setup.Version + ".0.0")]
-[assembly: System.Reflection.AssemblyFileVersion(Setup.Version + ".0.0")]
+[assembly: System.Reflection.AssemblyVersion(Setup.Version + ".0")]
+[assembly: System.Reflection.AssemblyFileVersion(Setup.Version + ".0")]
 [assembly: System.Reflection.AssemblyInformationalVersion(Setup.Version)]
 
 
@@ -109,7 +109,7 @@ class NavButton : Button
 
 class Setup : Form
 {
-    public const string Version = "1.61";
+    public const string Version = "1.6.1";
     const string RepoUrl = "https://github.com/d4rksp4rt4n/OneeVorteX.git";
     // SHA-1 of the supported default.xex after its header (the header differs between dumps).
     const string XexImageSha1 = "CB2CED07372D5F55745F4666B7D5F073B2A948ED";
@@ -404,7 +404,7 @@ class Setup : Form
                 string release = GitHub("releases/latest");
                 var tag = Regex.Match(release, "\"tag_name\"\\s*:\\s*\"setup-v([0-9.]+)\"");
                 var page = Regex.Match(release, "\"html_url\"\\s*:\\s*\"(https://github.com/[^\"]+/releases/tag/[^\"]+)\"");
-                if (tag.Success && page.Success && Number(tag.Groups[1].Value) > Number(Version))
+                if (tag.Success && page.Success && new System.Version(tag.Groups[1].Value) > new System.Version(Version))
                 {
                     string url = page.Groups[1].Value, text = "Setup " + tag.Groups[1].Value + " is out: download it";
                     BeginInvoke(new Action(() => ShowUpdate(text, url)));
@@ -420,11 +420,6 @@ class Setup : Form
         });
         t.IsBackground = true;
         t.Start();
-    }
-    // Versions are decimal numbers: 1.6 < 1.61 < 1.7.
-    static decimal Number(string version)
-    {
-        return decimal.Parse(version, System.Globalization.CultureInfo.InvariantCulture);
     }
     static string GitHub(string path)
     {
