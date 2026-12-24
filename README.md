@@ -230,6 +230,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `onechanbara.fov_scale` widens or narrows the camera's field of view.
   - `onechanbara.camera_speed` changes how fast the right stick turns the camera.
   - `onechanbara.wide_camera_range` raises and lowers the camera's height limits, and moves it in as it is lowered, and tilts it as fast as it turns.
+  - Fills the open top of the sky in chapter 11 and at the start of chapter 12 with cloud grey instead of black.
   - Fixes frame-timing issues caused by Windows timer wake-up latency, maintaining consistent 60 FPS pacing.
 
 - **`patches/`**: Contains patches to the ReXGlue SDK:

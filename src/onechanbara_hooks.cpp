@@ -910,3 +910,22 @@ REX_MIDASM_HOOK(WideCameraFade, (PPCRegister& f1)) {
   if (wide_camera.scale > 0) f1.f64 /= wide_camera.scale;
 }
 REX_MIDASM_AT(WideCameraFade, 0x822E21A0, before, f1);
+
+// The sky of chapter 11 and the start of 12 (Field\h06) is a ring of clouds, open at the top, showing the
+// black the scene starts from when the camera looks up. Right before that area (r3) is drawn, fill
+// the view with the grey the clouds fade into, with the game's own clear.
+REX_MIDASM_HOOK(BridgeSkyColor, (PPCContext& c, u8* r13_host)) {
+  constexpr u32 kDevice = 0x8823848C, kFieldArea = 0x44344, kBridge = 21;
+  u8* base = r13_host - c.r13.u32;
+  if (LoadGuest32(base, c.r3.u32 + kFieldArea) != kBridge) return;
+  const PPCContext saved = c;
+  c.r3.u64 = LoadGuest32(base, kDevice);
+  c.r4.u64 = c.r5.u64 = 0;  // the whole view
+  c.r6.u64 = 0xF;           // color only
+  c.r7.u64 = 0xFF2C383D;
+  c.f1.f64 = 0;
+  c.r9.u64 = c.r10.u64 = 0;
+  quit_menu::Call(c, base, sub_823FFD80);
+  c = saved;
+}
+REX_MIDASM_AT(BridgeSkyColor, 0x82287278, before, ctx, r13);
