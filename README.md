@@ -33,6 +33,7 @@ performance optimizations, and PC-specific quality-of-life features.
   picture.
 - **Adjustable field of view:** From 50% to 150% of the game's own view.
 - **Adjustable camera speed:** The right stick turns the camera at 50% to 200% of the game's own speed.
+- **Wider camera range (optional):** The camera can go higher, for a view from above, and lower, moving closer to look up at the character.
 
 ### Performance Improvements
 - **Consistent 60 FPS:** Improved frame pacing eliminates accumulated
@@ -150,6 +151,7 @@ so when it's there the individual packs are skipped (installing both lists each 
 | Depth of field | The game's distance blur; off gives a sharp picture. |
 | Field of view | 50% to 150% of the game's own; higher shows more around the character. |
 | Camera speed | How fast the right stick turns the camera, 50% to 200% of the game's own speed. |
+| Wider camera range | The camera can go higher, for a view from above, and lower, moving closer to look up at the character. |
 | Proportional text spacing | Spaces letters by their width; off keeps the console's even spacing. |
 | Keyboard as controller | Play with the keyboard (see *Keyboard controls*). |
 | VSync, Fullscreen | |
@@ -227,6 +229,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `onechanbara.depth_of_field` off skips the depth-of-field pass (through SDK patch `0004`).
   - `onechanbara.fov_scale` widens or narrows the camera's field of view.
   - `onechanbara.camera_speed` changes how fast the right stick turns the camera.
+  - `onechanbara.wide_camera_range` raises and lowers the camera's height limits, and moves it in as it is lowered, and tilts it as fast as it turns.
   - Fixes frame-timing issues caused by Windows timer wake-up latency, maintaining consistent 60 FPS pacing.
 
 - **`patches/`**: Contains patches to the ReXGlue SDK:

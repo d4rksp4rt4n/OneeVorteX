@@ -155,6 +155,7 @@ namespace {
 std::atomic<bool> proportional_text{true};  // per glyph, so a plain load
 std::atomic<float> fov_scale{1};
 std::atomic<float> camera_speed{1};
+std::atomic<bool> wide_camera_range{false};
 }  // namespace
 rex::Result<void> RegisterSettings(rex::SettingsRegistry& registry) {
   if (auto r = registry.Register(Settings()); !r) return r;
@@ -163,6 +164,7 @@ rex::Result<void> RegisterSettings(rex::SettingsRegistry& registry) {
       [](const i32& percent) { fov_scale = std::clamp(percent, 50, 150) / 100.0f; });
   static auto turn = Settings().camera_speed.Bind(
       [](const i32& percent) { camera_speed = std::clamp(percent, 50, 200) / 100.0f; });
+  static auto wide = Settings().wide_camera_range.Bind([](const bool& on) { wide_camera_range = on; });
   return {};
 }
 }  // namespace onechanbara
@@ -808,3 +810,103 @@ REX_MIDASM_AT(CameraSpeed, 0x8228FDE0, before, f12);
 REX_MIDASM_AT(CameraSpeed, 0x8228FE74, before, f12);
 REX_MIDASM_AT(CameraSpeed, 0x8229000C, before, f12);
 REX_MIDASM_AT(CameraSpeed, 0x8229004C, before, f12);
+
+// onechanbara.wide_camera_range: the gameplay camera (sub_822948B8, object r31) orbits at a fixed
+// distance (+552, least +580) and only slides between two heights (+556 within +588..+592, +568
+// within +604..+608), looking at a point 100 above the feet (+576). Let it go higher and lower;
+// while it is low, also move it in and aim nearer the head, so it looks up at the character. The
+// values are changed only for the length of the update: the game's own zoom, collision and reset
+// code keeps working on its own distances.
+namespace {
+constexpr float kLowest = 35, kHighest = 500;  // the game's own are 50 and 200
+constexpr float kHeightRange = 150;            // the game's own; the stick moves by 1% of it a frame
+constexpr float kLowStart = 130;               // below this the camera moves in, fully at kLowest
+constexpr float kLowDistance = 0.5f;           // of the normal distance, at the lowest point
+constexpr float kLowAim = 35;                  // added to the aim height, at the lowest point
+constexpr u32 kCameraLimits[] = {576, 580, 588, 592, 604, 608};
+
+struct {
+  float scale = 1;  // of the distance; 0 while the setting is off
+  float limits[std::size(kCameraLimits)];
+} wide_camera;  // the game updates one gameplay camera at a time, on its main thread
+
+float LoadF32(const void* base, u32 offset) {
+  u8 b[4];
+  std::memcpy(b, static_cast<const u8*>(base) + offset, 4);
+  std::reverse(b, b + 4);
+  float f;
+  std::memcpy(&f, b, 4);
+  return f;
+}
+void StoreF32(void* base, u32 offset, float f) {
+  u8 b[4];
+  std::memcpy(b, &f, 4);
+  std::reverse(b, b + 4);
+  std::memcpy(static_cast<u8*>(base) + offset, b, 4);
+}
+
+// How far into the low view a height is, 0 to 1.
+float Lowness(float height) {
+  return std::clamp((kLowStart - height) / (kLowStart - kLowest), 0.0f, 1.0f);
+}
+
+// The stick moves the height evenly, 1.5 a frame, which tilts the view up to four times slower than
+// the 0.02 rad a frame it turns sideways. Returns what to multiply it by to tilt that fast too.
+float TiltSpeed(const void* camera, float height) {
+  const float distance = LoadF32(camera, 552) / wide_camera.scale, aim = wide_camera.limits[0];
+  const auto tilt = [&](float h) {
+    const float low = Lowness(h);
+    return std::atan2(h - aim - kLowAim * low, distance * (1 - (1 - kLowDistance) * low));
+  };
+  const float per_unit = (tilt(height + 1) - tilt(height - 1)) / 2;
+  return std::clamp(0.02f / (1.5f * per_unit), 1.0f, 20.0f);
+}
+}  // namespace
+
+REX_MIDASM_HOOK(WideCameraBegin, (void* r31)) {
+  wide_camera.scale = 0;
+  if (!onechanbara::wide_camera_range || LoadF32(r31, 580) < 1) return;  // < 1: not set up yet
+  for (size_t i = 0; i < std::size(kCameraLimits); ++i)
+    wide_camera.limits[i] = LoadF32(r31, kCameraLimits[i]);
+  const float height = LoadF32(r31, 556);
+  const float low = Lowness(height);
+  wide_camera.scale = 1 - (1 - kLowDistance) * low;
+  for (u32 offset : {552u, 564u, 580u}) StoreF32(r31, offset, LoadF32(r31, offset) * wide_camera.scale);
+  StoreF32(r31, 576, LoadF32(r31, 576) + kLowAim * low);
+  // Limits as far apart as the game's own, moving along with the camera: it moves by a share of that.
+  const auto limit = [r31](float at, u32 least) {
+    const float from = std::clamp(at - kHeightRange / 2, kLowest, kHighest - kHeightRange);
+    StoreF32(r31, least, from);
+    StoreF32(r31, least + 4, from + kHeightRange);
+  };
+  limit(height, 588);
+  limit(LoadF32(r31, 568), 604);
+}
+REX_MIDASM_AT(WideCameraBegin, 0x822948DC, before, r31);
+
+REX_MIDASM_HOOK(WideCameraEnd, (void* r31)) {
+  if (wide_camera.scale == 0) return;
+  for (u32 offset : {552u, 564u}) StoreF32(r31, offset, LoadF32(r31, offset) / wide_camera.scale);
+  for (size_t i = 0; i < std::size(kCameraLimits); ++i)
+    StoreF32(r31, kCameraLimits[i], wide_camera.limits[i]);
+}
+REX_MIDASM_AT(WideCameraEnd, 0x82294FDC, before, r31);
+
+// f12 is the frame step the height moves by, in sub_8228FA40 (+568) and sub_8228FC68 (+556).
+REX_MIDASM_HOOK(WideCameraTilt568, (void* r31, PPCRegister& f12)) {
+  if (wide_camera.scale > 0) f12.f64 = f32(f12.f64 * TiltSpeed(r31, LoadF32(r31, 568)));
+}
+REX_MIDASM_AT(WideCameraTilt568, 0x8228FBBC, before, r31, f12);
+REX_MIDASM_AT(WideCameraTilt568, 0x8228FC50, before, r31, f12);
+REX_MIDASM_HOOK(WideCameraTilt556, (void* r31, PPCRegister& f12)) {
+  if (wide_camera.scale > 0) f12.f64 = f32(f12.f64 * TiltSpeed(r31, LoadF32(r31, 556)));
+}
+REX_MIDASM_AT(WideCameraTilt556, 0x8228FDE4, before, r31, f12);
+REX_MIDASM_AT(WideCameraTilt556, 0x8228FE78, before, r31, f12);
+
+// The game fades out characters less than 130 deep in view (f1, in sub_822E2128), which the closer
+// camera would always trip. Fade at the same share of the camera distance as before.
+REX_MIDASM_HOOK(WideCameraFade, (PPCRegister& f1)) {
+  if (wide_camera.scale > 0) f1.f64 /= wide_camera.scale;
+}
+REX_MIDASM_AT(WideCameraFade, 0x822E21A0, before, f1);

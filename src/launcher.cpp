@@ -435,6 +435,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     dof_ = Text("onechanbara.depth_of_field") != "false";
     fov_ = std::clamp(std::atoi(Text("onechanbara.fov_scale").c_str()), 50, 150);
     camera_speed_ = std::clamp(std::atoi(Text("onechanbara.camera_speed").c_str()), 50, 200);
+    wide_camera_ = Text("onechanbara.wide_camera_range") == "true";
     show_launcher_ = Text("onechanbara.show_launcher") != "false";
     keyboard_ = Text("hid.mnk_mode") == "true";
   }
@@ -696,6 +697,9 @@ class LauncherDialog final : public rex::ui::DialogBase {
     ImGui::SetNextItemWidth(150 * s_);
     ImGui::SliderInt("Camera speed", &camera_speed_, 50, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SetItemTooltip("How fast the right stick turns the camera. 100%% is the game's own speed.");
+    ImGui::Checkbox("Wider camera range", &wide_camera_);
+    ImGui::SetItemTooltip("The camera can go higher, for a view from above, and lower,\n"
+                          "moving closer to look up at the character.");
     ImGui::Checkbox("Keyboard as controller", &keyboard_);
     ImGui::Checkbox("Show this launcher at startup", &show_launcher_);
     ImGui::SetItemTooltip("Off: the game starts directly. Hold Shift while starting it to see this again.");
@@ -818,6 +822,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
         !Set("onechanbara.depth_of_field", dof_ ? "true" : "false") ||
         !Set("onechanbara.fov_scale", std::to_string(fov_)) ||
         !Set("onechanbara.camera_speed", std::to_string(camera_speed_)) ||
+        !Set("onechanbara.wide_camera_range", wide_camera_ ? "true" : "false") ||
         !Set("onechanbara.show_launcher", show_launcher_ ? "true" : "false") ||
         !Set("hid.mnk_mode", keyboard_ ? "true" : "false") || !SaveConfig())
       return;
@@ -839,7 +844,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
   int scale_ = 2, aniso_ = 5, upscale_ = 0, aa_ = 0, fsr_sharpness_ = 90, cas_sharpness_ = 0,
       fov_ = 100, camera_speed_ = 100;
   bool mips_ = true, vsync_ = true, fullscreen_ = true, spacing_ = true, dof_ = true,
-       keyboard_ = false, show_launcher_ = true;
+       wide_camera_ = false, keyboard_ = false, show_launcher_ = true;
   std::string error_;
   std::shared_ptr<std::atomic<bool>> update_available_ = CheckForUpdate();
   bool setup_searched_ = false;

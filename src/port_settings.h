@@ -20,6 +20,8 @@ class PortSettings final : public rex::SettingOwner {
   REX_SETTING(i32, camera_speed, 100,
               "How fast the right stick turns the camera, in percent of the game's own speed",
               rex::Range{50, 200});
+  REX_SETTING(bool, wide_camera_range, false,
+              "The camera can go higher, and lower with a closer look up at the character");
   REX_SETTING(bool, show_launcher, true,
               "Open the launcher at startup; off starts the game directly (hold Shift or pass "
               "--launcher to see it again)");

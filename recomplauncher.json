@@ -145,6 +145,15 @@
       "defaults": { "onechanbara/camera_speed": "100" }
     },
     {
+      "id": "wide_camera", "label": "Wider camera range", "group": "Game",
+      "help": "The camera can go higher, for a view from above, and lower, moving closer to look up at the character.",
+      "choices": [
+        { "label": "On", "set": { "onechanbara/wide_camera_range": "true" } },
+        { "label": "Off", "set": { "onechanbara/wide_camera_range": "false" } }
+      ],
+      "defaults": { "onechanbara/wide_camera_range": "false" }
+    },
+    {
       "id": "spacing", "label": "Proportional text", "group": "Game",
       "help": "Even letter spacing in menus and subtitles instead of the console's fixed width.",
       "choices": [
