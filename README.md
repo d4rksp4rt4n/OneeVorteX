@@ -34,6 +34,7 @@ performance optimizations, and PC-specific quality-of-life features.
 - **Adjustable field of view:** From 50% to 150% of the game's own view.
 - **Adjustable camera speed:** The right stick turns the camera at 50% to 200% of the game's own speed.
 - **Wider camera range (optional):** The camera can go higher, for a view from above, and lower, moving closer to look up at the character.
+- **Camera in tight places:** Next to walls and fences the camera moves closer to the character, so it can turn all the way around instead of getting stuck.
 
 ### Controls
 - **Mouse camera:** The mouse turns the camera directly, as in other PC games, with adjustable sensitivity.
@@ -162,6 +163,7 @@ The options are on the **Settings** tab; resolution, fullscreen and VSync are on
 | Field of view | 50% to 150% of the game's own; higher shows more around the character. |
 | Camera speed | How fast the right stick turns the camera, 50% to 200% of the game's own speed. |
 | Wider camera range | The camera can go higher, for a view from above, and lower, moving closer to look up at the character. |
+| Closer camera near walls | In tight places the camera moves closer to the character, so it can still turn all the way around. |
 | Proportional text | Spaces letters by their width; off keeps the console's even spacing. |
 | VSync, Fullscreen | |
 | Game launcher at startup | Off: `onechanbara.exe` starts the game directly. Hold **Shift** while starting it, or run it with `--launcher`, to see the launcher again. |
@@ -251,6 +253,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `onechanbara.wide_camera_range` raises and lowers the camera's height limits, and moves it in as it is lowered, and tilts it as fast as it turns.
   - Fills the open top of the sky in chapter 11 and at the start of chapter 12 with cloud grey instead of black.
   - Fixes frame-timing issues caused by Windows timer wake-up latency, maintaining consistent 60 FPS pacing.
+  - `onechanbara.camera_pull_in` moves the camera in to where no wall is in between, where the game cancels the turn or swings the camera away.
 
 - **`patches/`**: Contains patches to the ReXGlue SDK:
   - `0001` adds `gpu.xenos.generate_missing_mips`, which generates missing mipmaps for the game's DXT textures, reducing shimmering and visual noise on distant surfaces.

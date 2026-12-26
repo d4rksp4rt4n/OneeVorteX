@@ -37,7 +37,7 @@ class Options
     public int FsrSharp = 90, CasSharp;  // percent, each upscaler keeps its own
     public int Aa;                   // 0 off, 1 FXAA, 2 FXAA extreme
     public int Fov = 100, CameraSpeed = 100;  // percent
-    public bool Mips = true, Vsync = true, Fullscreen = true, Spacing = true, Keyboard, Dof = true, Launcher = true, WideCamera;
+    public bool Mips = true, Vsync = true, Fullscreen = true, Spacing = true, Keyboard, Dof = true, Launcher = true, WideCamera, PullIn = true;
     public Controls Controls = new Controls();
 }
 
@@ -600,6 +600,7 @@ class Setup
         o.Fov = Percent(Get(lines, "onechanbara", "fov_scale"), 150);
         o.CameraSpeed = Percent(Get(lines, "onechanbara", "camera_speed"), 200);
         o.WideCamera = Get(lines, "onechanbara", "wide_camera_range") == "true";
+        o.PullIn = Get(lines, "onechanbara", "camera_pull_in") != "false";
         o.Controls.Load(name => { int dot = name.IndexOf('.'); return Get(lines, name.Substring(0, dot), name.Substring(dot + 1)); }, o.Keyboard);
     }
     static int Percent(string value, int max)
@@ -636,6 +637,7 @@ class Setup
             Set(lines, "onechanbara", "fov_scale", o.Fov.ToString());
             Set(lines, "onechanbara", "camera_speed", o.CameraSpeed.ToString());
             Set(lines, "onechanbara", "wide_camera_range", o.WideCamera ? "true" : "false");
+            Set(lines, "onechanbara", "camera_pull_in", o.PullIn ? "true" : "false");
             o.Controls.Save((name, value) => { int dot = name.IndexOf('.'); Set(lines, name.Substring(0, dot), name.Substring(dot + 1), value); });
             Set(lines, "title", "game_root", "'" + Root.Replace('\\', '/') + "'");
             File.WriteAllLines(ConfigFile, lines, new UTF8Encoding(false));

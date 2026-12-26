@@ -157,6 +157,7 @@ std::atomic<bool> proportional_text{true};  // per glyph, so a plain load
 std::atomic<float> fov_scale{1};
 std::atomic<float> camera_speed{1};
 std::atomic<bool> wide_camera_range{false};
+std::atomic<bool> camera_pull_in{true};
 std::atomic<float> mouse_sensitivity{1};
 }  // namespace
 rex::Result<void> RegisterSettings(rex::SettingsRegistry& registry) {
@@ -167,6 +168,7 @@ rex::Result<void> RegisterSettings(rex::SettingsRegistry& registry) {
   static auto turn = Settings().camera_speed.Bind(
       [](const i32& percent) { camera_speed = std::clamp(percent, 50, 200) / 100.0f; });
   static auto wide = Settings().wide_camera_range.Bind([](const bool& on) { wide_camera_range = on; });
+  static auto pull = Settings().camera_pull_in.Bind([](const bool& on) { camera_pull_in = on; });
   static auto mouse = Settings().mouse_sensitivity.Bind(
       [](const i32& percent) { mouse_sensitivity = std::clamp(percent, 10, 400) / 100.0f; });
   return {};
@@ -930,26 +932,141 @@ void MoveByMouse(void* camera, const u8* base) {
 }
 }  // namespace
 
+// onechanbara.camera_pull_in: the game keeps the camera at its full distance. It refuses a turn when
+// one of the next 8 steps would put a wall in between, and swings the camera to another angle when one
+// already is, so near walls and fences it can't be turned. Move it in to where nothing is in between
+// instead, for the length of the update, and let it back out slowly.
+namespace {
+constexpr float kNearest = 90;      // the camera stays this far even with a wall closer than that
+constexpr float kLooksOver = 160, kAbove = 240;  // heights where walls start to matter less, and stop to
+constexpr float kWallMargin = 10;   // kept free behind the camera
+constexpr float kPullIn = 0.2f;    // of the way left, a frame
+constexpr float kLetOut = 0.015f;   // of the full distance, a frame
+
+struct Boom {
+  float length = 0;
+  float rise = 0;        // left over from where the camera was, eased out
+  bool resumed = false;  // the game aimed the camera itself until now
+  std::chrono::steady_clock::time_point last;
+} booms[2];  // one for each player's camera
+struct {
+  bool on = false;
+  float distance, height;  // the game's own, put back after the update
+  float share = 1;         // of that distance the camera is at
+} pull;
+
+// How far from the character (at +544) the camera can be in the direction x, z.
+float FreeLength(PPCContext& c, u8* base, void* camera, float x, float z, float full) {
+  const u8* target = base + LoadGuest32(static_cast<const u8*>(camera), 544) + 16;
+  const float at[3] = {LoadF32(target, 0), LoadF32(target, 4), LoadF32(target, 8)};
+  const float height = LoadF32(camera, 556);
+  const u32 map = LoadGuest32(static_cast<const u8*>(camera), 548);
+  const auto set = [](PPCVRegister& v, float vx, float vy, float vz) {
+    v.f32[3] = vx, v.f32[2] = vy, v.f32[1] = vz, v.f32[0] = 1;
+  };
+  // The game's own test of a place for the camera: nothing in between, and on the map.
+  const auto free = [&](float length) {
+    const float px = at[0] + x * length, py = at[1] + height, pz = at[2] + z * length;
+    c.r3.u64 = map;
+    set(c.v1, px, py, pz);
+    set(c.v2, at[0], at[1], at[2]);
+    quit_menu::Call(c, base, sub_8227F7C0);
+    if (c.r3.u32 != 2) return false;
+    c.r3.u64 = map;
+    c.r4.u64 = (c.r1.u32 - 0x100) & ~0xFu;  // in the room Call leaves; the floor below, not needed
+    set(c.v1, px, py, pz);
+    quit_menu::Call(c, base, sub_8227F6A0);
+    return c.r3.u32 == 2;
+  };
+  // From high up the camera sees over the walls; moving in there would only be confusing.
+  const float over = std::clamp((height - kLooksOver) / (kAbove - kLooksOver), 0.0f, 1.0f);
+  const float nearest = std::lerp(std::min(kNearest, full), full, over);
+  if (over == 1 || free(full)) return full;
+  float least = 0, most = full;
+  for (int i = 0; i < 7; ++i) {
+    const float middle = (least + most) / 2;
+    (free(middle) ? least : most) = middle;
+  }
+  return std::clamp(least - kWallMargin, nearest, full);
+}
+
+void PullIn(PPCContext& c, u8* base, void* camera, float turn) {
+  using Clock = std::chrono::steady_clock;
+  const u8* target = base + LoadGuest32(static_cast<const u8*>(camera), 544) + 16;
+  float x = LoadF32(camera, 16) - LoadF32(target, 0), z = LoadF32(camera, 24) - LoadF32(target, 8);
+  const float now_at = std::hypot(x, z), full = LoadF32(camera, 552);
+  if (!(now_at > 1) || !(full > 1)) return;
+  x /= now_at, z /= now_at;
+  const float s = std::sin(turn), co = std::cos(turn);
+  const float free = FreeLength(c, base, camera, z * s + x * co, z * co - x * s, full);
+
+  Boom& boom = booms[camera != base + 0x8625E230];
+  const auto now = Clock::now();
+  boom.resumed = now - boom.last > std::chrono::milliseconds(100);
+  boom.last = now;
+  const float before = boom.resumed ? std::min(now_at, 2 * full) : boom.length;
+  boom.length = free < before ? std::max(free, before - std::max((before - free) * kPullIn, 1.0f))
+                              : std::min(free, before + full * kLetOut);
+  pull.on = true;
+  pull.distance = full;
+  pull.height = LoadF32(camera, 556);
+  pull.share = std::min(boom.length / full, 1.0f);
+  // As on an arm: the height above the point looked at shrinks along, so the view keeps its tilt.
+  const float aim = LoadF32(camera, 576);
+  StoreF32(camera, 552, boom.length);
+  StoreF32(camera, 556, aim + (pull.height - aim) * boom.length / full);
+}
+}  // namespace
+
 // Both ways through sub_822927E0 have settled the turn here; +632 is the target while locked on, when
 // the game aims the camera itself.
-REX_MIDASM_HOOK(MouseTurn, (void* r31, PPCRegister& f31)) {
-  if (r31 != mouse_camera || mouse_turn == 0) return;
-  if (LoadGuest32(static_cast<const u8*>(r31), 632) == 0) {
-    f31.f64 = f32(f31.f64 + mouse_turn);
-    mouse_reach += std::abs(mouse_turn) * LoadF32(r31, 552);
+REX_MIDASM_HOOK(CameraTurn, (PPCContext& c, u8* r13_host, void* r31, PPCRegister& f31)) {
+  const bool locked = LoadGuest32(static_cast<const u8*>(r31), 632) != 0;
+  if (r31 == mouse_camera && mouse_turn != 0) {
+    if (!locked) {
+      f31.f64 = f32(f31.f64 + mouse_turn);
+      mouse_reach += std::abs(mouse_turn) * LoadF32(r31, 552);
+    }
+    mouse_turn = 0;
   }
-  mouse_turn = 0;
+  if (onechanbara::camera_pull_in && !locked) {
+    const PPCContext saved = c;
+    PullIn(c, r13_host - c.r13.u32, r31, static_cast<float>(f31.f64));
+    c = saved;
+  }
 }
-REX_MIDASM_AT(MouseTurn, 0x82292D10, before, r31, f31);
+REX_MIDASM_AT(CameraTurn, 0x82292D10, before, ctx, r13, r31, f31);
+
+// The 8 steps ahead (r3: how many are free) don't matter then, and the first place tried is taken.
+REX_MIDASM_HOOK(PullInAhead, (PPCRegister& r3)) {
+  if (pull.on) r3.u64 = 8;
+}
+REX_MIDASM_AT(PullInAhead, 0x82292D84, before, r3);
+REX_MIDASM_BRANCH(PullInPlace, (PPCContext& c, u8* r13_host, void* r31)) {
+  if (!pull.on) return false;
+  Boom& boom = booms[r31 != r13_host - c.r13.u32 + 0x8625E230];
+  float& y = c.v127.f32[2];  // of the place
+  boom.rise = boom.resumed ? LoadF32(r31, 20) - y : boom.rise * 0.85f;
+  y += boom.rise;
+  return true;
+}
+REX_MIDASM_AT(PullInPlace, 0x82292E3C, before, 0x82293064, ctx, r13, r31);
 
 // f1 is how far the camera may move in one update; past that the game stops turning it and glides it
-// there. What the mouse moves comes on top.
+// there. What the mouse moves comes on top. With camera_pull_in there is no gliding: it would aim for
+// a place at the full height, and the camera eases by itself.
 REX_MIDASM_HOOK(MouseReach, (void* r31, PPCRegister& f1)) {
+  if (pull.on) f1.f64 = 1e6;
   if (r31 == mouse_camera && mouse_reach != 0) f1.f64 = f32(f1.f64 + mouse_reach);
 }
 REX_MIDASM_AT(MouseReach, 0x82294C70, before, r31, f1);
 
+// After a move within that reach the game turns the camera once more by itself, always to the same side.
+REX_MIDASM_BRANCH(PullInTurned, ()) { return pull.on; }
+REX_MIDASM_AT(PullInTurned, 0x82294CA4, before, 0x82294CA8);
+
 REX_MIDASM_HOOK(WideCameraBegin, (void* r31, PPCContext& c, u8* r13_host)) {
+  pull.on = false;
   MoveByMouse(r31, r13_host - c.r13.u32);
   wide_camera.scale = 0;
   if (!onechanbara::wide_camera_range || LoadF32(r31, 580) < 1) return;  // < 1: not set up yet
@@ -972,6 +1089,10 @@ REX_MIDASM_HOOK(WideCameraBegin, (void* r31, PPCContext& c, u8* r13_host)) {
 REX_MIDASM_AT(WideCameraBegin, 0x822948DC, before, r31, ctx, r13);
 
 REX_MIDASM_HOOK(WideCameraEnd, (void* r31)) {
+  if (pull.on) {
+    StoreF32(r31, 552, pull.distance);
+    StoreF32(r31, 556, pull.height);
+  }
   if (wide_camera.scale == 0) return;
   for (u32 offset : {552u, 564u}) StoreF32(r31, offset, LoadF32(r31, offset) / wide_camera.scale);
   for (size_t i = 0; i < std::size(kCameraLimits); ++i)
@@ -995,6 +1116,7 @@ REX_MIDASM_AT(WideCameraTilt556, 0x8228FE78, before, r31, f12);
 // camera would always trip. Fade at the same share of the camera distance as before.
 REX_MIDASM_HOOK(WideCameraFade, (PPCRegister& f1)) {
   if (wide_camera.scale > 0) f1.f64 /= wide_camera.scale;
+  if (pull.on) f1.f64 /= pull.share;
 }
 REX_MIDASM_AT(WideCameraFade, 0x822E21A0, before, f1);
 

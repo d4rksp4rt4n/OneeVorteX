@@ -22,6 +22,8 @@ class PortSettings final : public rex::SettingOwner {
               rex::Range{50, 200});
   REX_SETTING(bool, wide_camera_range, false,
               "The camera can go higher, and lower with a closer look up at the character");
+  REX_SETTING(bool, camera_pull_in, true,
+              "Near walls the camera moves closer, where the game keeps it from turning or swings it away");
   REX_SETTING(bool, mouse_camera, false,
               "The mouse turns the camera, when keyboard and mouse are on (hid.mnk_mode); restart to apply");
   REX_SETTING(i32, mouse_sensitivity, 100, "How far the mouse turns the camera, in percent",

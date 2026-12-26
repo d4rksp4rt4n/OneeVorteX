@@ -154,6 +154,15 @@
       "defaults": { "onechanbara/wide_camera_range": "false" }
     },
     {
+      "id": "camera_pull_in", "label": "Closer camera near walls", "group": "Game",
+      "help": "In tight places the camera moves closer to the character, so it can still turn all the way around.",
+      "choices": [
+        { "label": "On", "set": { "onechanbara/camera_pull_in": "true" } },
+        { "label": "Off", "set": { "onechanbara/camera_pull_in": "false" } }
+      ],
+      "defaults": { "onechanbara/camera_pull_in": "true" }
+    },
+    {
       "id": "spacing", "label": "Proportional text", "group": "Game",
       "help": "Even letter spacing in menus and subtitles instead of the console's fixed width.",
       "choices": [
