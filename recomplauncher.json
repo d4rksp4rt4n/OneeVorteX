@@ -163,12 +163,61 @@
       "defaults": { "onechanbara/proportional_text": "true" }
     },
     {
-      "id": "keyboard", "label": "Keyboard and mouse", "group": "Game",
+      "id": "keyboard", "label": "Keyboard and mouse", "group": "Controls",
+      "help": "Mouse and keyboard: left click attacks, right click locks on, the wheel changes weapon. To change single keys, use the Controls tab of OneeVorteXSetup.exe.",
       "choices": [
         { "label": "Off", "set": { "hid/mnk_mode": "false" } },
-        { "label": "On", "set": { "hid/mnk_mode": "true" } }
+        {
+          "label": "Mouse and keyboard",
+          "set": {
+            "hid/mnk_mode": "true", "onechanbara/mouse_camera": "true", "hid/keybind_x": "'LMB'",
+            "hid/keybind_y": "'E'", "hid/keybind_b": "'F'", "hid/keybind_a": "'Space'",
+            "hid/keybind_right_shoulder": "'RMB'", "hid/keybind_left_shoulder": "'MMB,R'",
+            "hid/keybind_left_trigger": "'WheelUp,WheelDown,Q'", "hid/keybind_right_trigger": "'Shift'",
+            "hid/keybind_start": "'Return,Escape'", "hid/keybind_back": "'Tab'", "hid/keybind_lstick_press": "'C'",
+            "hid/keybind_rstick_press": "'V'", "hid/keybind_lstick_up": "'W'", "hid/keybind_lstick_down": "'S'",
+            "hid/keybind_lstick_left": "'A'", "hid/keybind_lstick_right": "'D'", "hid/keybind_rstick_up": "'I'",
+            "hid/keybind_rstick_down": "'K'", "hid/keybind_rstick_left": "'J'", "hid/keybind_rstick_right": "'L'",
+            "hid/keybind_dpad_up": "'Up'", "hid/keybind_dpad_down": "'Down'", "hid/keybind_dpad_left": "'Left'",
+            "hid/keybind_dpad_right": "'Right'"
+          }
+        },
+        {
+          "label": "Keyboard only",
+          "set": {
+            "hid/mnk_mode": "true", "onechanbara/mouse_camera": "false", "hid/keybind_x": "'L'",
+            "hid/keybind_y": "'P'", "hid/keybind_b": "'Quote,Backspace'", "hid/keybind_a": "'Semicolon,Space'",
+            "hid/keybind_right_shoulder": "'3'", "hid/keybind_left_shoulder": "'1'",
+            "hid/keybind_left_trigger": "'Q,I'", "hid/keybind_right_trigger": "'E,O'",
+            "hid/keybind_start": "'X,Return'", "hid/keybind_back": "'Z,Tab'", "hid/keybind_lstick_press": "'F'",
+            "hid/keybind_rstick_press": "'K'", "hid/keybind_lstick_up": "'W'", "hid/keybind_lstick_down": "'S'",
+            "hid/keybind_lstick_left": "'A'", "hid/keybind_lstick_right": "'D'", "hid/keybind_rstick_up": "'Up'",
+            "hid/keybind_rstick_down": "'Down'", "hid/keybind_rstick_left": "'Left'",
+            "hid/keybind_rstick_right": "'Right'", "hid/keybind_dpad_up": "'Shift+Up'",
+            "hid/keybind_dpad_down": "'Shift+Down'", "hid/keybind_dpad_left": "'Shift+Left'",
+            "hid/keybind_dpad_right": "'Shift+Right'"
+          }
+        }
       ],
       "defaults": { "hid/mnk_mode": "false" }
+    },
+    {
+      "id": "mouse_speed", "label": "Mouse sensitivity", "group": "Controls",
+      "help": "How far the mouse turns the camera, in percent.",
+      "slider": { "key": "onechanbara/mouse_sensitivity", "min": 10, "max": 400, "step": 5, "format": "%.0f" },
+      "defaults": { "onechanbara/mouse_sensitivity": "100" }
+    },
+    {
+      "id": "left_dead", "label": "Left stick dead zone", "group": "Controls",
+      "help": "Raise it if the character moves by itself.",
+      "slider": { "key": "hid/left_stick_deadzone", "min": 0, "max": 0.5, "step": 0.01, "format": "%.2f" },
+      "defaults": { "hid/left_stick_deadzone": "0.00" }
+    },
+    {
+      "id": "right_dead", "label": "Right stick dead zone", "group": "Controls",
+      "help": "Raise it if the camera turns by itself.",
+      "slider": { "key": "hid/right_stick_deadzone", "min": 0, "max": 0.5, "step": 0.01, "format": "%.2f" },
+      "defaults": { "hid/right_stick_deadzone": "0.00" }
     }
   ],
   "saves": [

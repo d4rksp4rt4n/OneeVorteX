@@ -1,6 +1,7 @@
 // The setup's window: WPF on the .NET Framework that ships with Windows, laid out in SetupWindow.xaml.
 // Home shows one of three things (first run, the build's steps, ready to play) above a bar with the
-// one main button; Settings, DLC and Log are the other tabs. What it does is in OneeVorteXSetup.cs.
+// one main button; Settings, Controls (SetupControls.cs), DLC and Log are the other tabs. What it does
+// is in OneeVorteXSetup.cs.
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -20,9 +21,9 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Rectangle = System.Windows.Shapes.Rectangle;
 
-class SetupWindow
+partial class SetupWindow
 {
-    static readonly string[] Tabs = { "Home", "Settings", "Dlc", "Log" };
+    static readonly string[] Tabs = { "Home", "Settings", "Controls", "Dlc", "Log" };
     static readonly string[] StepNames = { "Build tools", "Source", "ReXGlue SDK", "Game files", "Game" };
     static readonly string[] StepTimes = { "1.6 GB download", "from GitHub", "about 10 min", "from your disc", "10 to 30 min" };
 
@@ -67,6 +68,7 @@ class SetupWindow
         WireEngine();
         WireHome();
         WireSettings();
+        WireControls();
         WireDlc();
         ShowOptions();
         timer.Tick += delegate { Flush(); };
@@ -127,6 +129,7 @@ class SetupWindow
     // The banner is tall on Home and shrinks to a strip on the other tabs.
     void Show(string tab)
     {
+        StopListening();
         foreach (var n in Tabs) Visible(n == "Log" ? "LogBox" : n, n == tab);
         if (tab == "Log") w.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => Box("LogBox").ScrollToEnd()));
         if (tab != "Home" && changingFolder) { changingFolder = false; Refresh(); }
@@ -396,7 +399,7 @@ class SetupWindow
             if (Upscale() == 1) setup.Options.FsrSharp = (int)Math.Round(e.NewValue);
             else if (Upscale() == 2) setup.Options.CasSharp = (int)Math.Round(e.NewValue);
         };
-        Hints(Get<Grid>("Settings"));
+        Hints(Get<Grid>("Settings"), "Hint");
     }
     int Upscale() { return On("Cas") ? 2 : On("Fsr") ? 1 : 0; }
 
@@ -408,18 +411,18 @@ class SetupWindow
     }
 
     // Each setting's Tag is its explanation: shown under the cards while pointed at or focused.
-    void Hints(DependencyObject root)
+    void Hints(DependencyObject root, string hint)
     {
         foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<FrameworkElement>())
         {
             var text = child.Tag as string;
             if (text != null)
             {
-                child.MouseEnter += delegate { Text("Hint").Text = text; };
-                child.GotKeyboardFocus += delegate { Text("Hint").Text = text; };
+                child.MouseEnter += delegate { Text(hint).Text = text; };
+                child.GotKeyboardFocus += delegate { Text(hint).Text = text; };
                 System.Windows.Automation.AutomationProperties.SetHelpText(child, text);
             }
-            Hints(child);
+            Hints(child, hint);
         }
     }
 
@@ -436,6 +439,7 @@ class SetupWindow
         Get<Slider>("Speed").Value = o.CameraSpeed;
         Turn("Full", o.Fullscreen); Turn("Vsync", o.Vsync); Turn("Mips", o.Mips); Turn("Dof", o.Dof);
         Turn("Spacing", o.Spacing); Turn("Wide", o.WideCamera); Turn("Keyboard", o.Keyboard); Turn("GameLauncher", o.Launcher);
+        ShowControls();
     }
 
     void CollectOptions()

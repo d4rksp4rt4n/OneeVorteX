@@ -4,7 +4,8 @@
 // runtime, the OneeVorteX source, the patched ReXGlue SDK (build-sdk.ps1), the game
 // files from the disc image (rexglue vfs dump), the game build (build.ps1) and the options in
 // onechanbara.toml. Built by build.bat with the .NET Framework 4 C# compiler that ships with Windows.
-// This file is the setup itself and its command line; SetupWindow.cs is the window.
+// This file is the setup itself and its command line; SetupWindow.cs is the window and
+// SetupControls.cs its Controls tab.
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -37,6 +38,7 @@ class Options
     public int Aa;                   // 0 off, 1 FXAA, 2 FXAA extreme
     public int Fov = 100, CameraSpeed = 100;  // percent
     public bool Mips = true, Vsync = true, Fullscreen = true, Spacing = true, Keyboard, Dof = true, Launcher = true, WideCamera;
+    public Controls Controls = new Controls();
 }
 
 enum DlcState { New, Installed, InBundle }
@@ -598,6 +600,7 @@ class Setup
         o.Fov = Percent(Get(lines, "onechanbara", "fov_scale"), 150);
         o.CameraSpeed = Percent(Get(lines, "onechanbara", "camera_speed"), 200);
         o.WideCamera = Get(lines, "onechanbara", "wide_camera_range") == "true";
+        o.Controls.Load(name => { int dot = name.IndexOf('.'); return Get(lines, name.Substring(0, dot), name.Substring(dot + 1)); }, o.Keyboard);
     }
     static int Percent(string value, int max)
     {
@@ -633,6 +636,7 @@ class Setup
             Set(lines, "onechanbara", "fov_scale", o.Fov.ToString());
             Set(lines, "onechanbara", "camera_speed", o.CameraSpeed.ToString());
             Set(lines, "onechanbara", "wide_camera_range", o.WideCamera ? "true" : "false");
+            o.Controls.Save((name, value) => { int dot = name.IndexOf('.'); Set(lines, name.Substring(0, dot), name.Substring(dot + 1), value); });
             Set(lines, "title", "game_root", "'" + Root.Replace('\\', '/') + "'");
             File.WriteAllLines(ConfigFile, lines, new UTF8Encoding(false));
             return null;

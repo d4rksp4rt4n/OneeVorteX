@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <rex/app/app.h>
+#include <rex/hid/input_system.h>
 #include <rex/kernel/heap.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/logging/log_category.h>
@@ -156,6 +157,7 @@ std::atomic<bool> proportional_text{true};  // per glyph, so a plain load
 std::atomic<float> fov_scale{1};
 std::atomic<float> camera_speed{1};
 std::atomic<bool> wide_camera_range{false};
+std::atomic<float> mouse_sensitivity{1};
 }  // namespace
 rex::Result<void> RegisterSettings(rex::SettingsRegistry& registry) {
   if (auto r = registry.Register(Settings()); !r) return r;
@@ -165,6 +167,8 @@ rex::Result<void> RegisterSettings(rex::SettingsRegistry& registry) {
   static auto turn = Settings().camera_speed.Bind(
       [](const i32& percent) { camera_speed = std::clamp(percent, 50, 200) / 100.0f; });
   static auto wide = Settings().wide_camera_range.Bind([](const bool& on) { wide_camera_range = on; });
+  static auto mouse = Settings().mouse_sensitivity.Bind(
+      [](const i32& percent) { mouse_sensitivity = std::clamp(percent, 10, 400) / 100.0f; });
   return {};
 }
 }  // namespace onechanbara
@@ -864,20 +868,89 @@ float Lowness(float height) {
   return std::clamp((kLowStart - height) / (kLowStart - kLowest), 0.0f, 1.0f);
 }
 
+// How much the view tilts, in radians, per unit of height, with the game's own distance and aim.
+float TiltPerUnit(float height, float distance, float aim, bool wide) {
+  const auto tilt = [&](float h) {
+    const float low = wide ? Lowness(h) : 0;
+    return std::atan2(h - aim - kLowAim * low, distance * (1 - (1 - kLowDistance) * low));
+  };
+  return (tilt(height + 1) - tilt(height - 1)) / 2;
+}
+
 // The stick moves the height evenly, 1.5 a frame, which tilts the view up to four times slower than
 // the 0.02 rad a frame it turns sideways. Returns what to multiply it by to tilt that fast too.
 float TiltSpeed(const void* camera, float height) {
-  const float distance = LoadF32(camera, 552) / wide_camera.scale, aim = wide_camera.limits[0];
-  const auto tilt = [&](float h) {
-    const float low = Lowness(h);
-    return std::atan2(h - aim - kLowAim * low, distance * (1 - (1 - kLowDistance) * low));
-  };
-  const float per_unit = (tilt(height + 1) - tilt(height - 1)) / 2;
-  return std::clamp(0.02f / (1.5f * per_unit), 1.0f, 20.0f);
+  const float distance = LoadF32(camera, 552) / wide_camera.scale;
+  return std::clamp(0.02f / (1.5f * TiltPerUnit(height, distance, wide_camera.limits[0], true)),
+                    1.0f, 20.0f);
+}
+
+// onechanbara.mouse_camera: the game turns the camera at one speed however far the stick is held, so
+// the mouse moves the camera itself: the heights the stick moves (+556 and +568) before the update,
+// and the turn (f31) inside it.
+// Only player 1's camera, the first of the two at 0x8625E230: the keyboard and mouse are theirs.
+constexpr float kMouseTurn = 0.0015f;  // radians per mouse count
+const void* mouse_camera = nullptr;    // that camera, once it has been updated
+float mouse_turn = 0;                  // still to be made: the game skips the turn in some updates
+float mouse_reach = 0;                 // how far the mouse moves the camera in this update
+int turn_age = 0;                      // updates since that turn came in
+
+// The CAMERA line of the game's options: with 0, holding the stick right or up looks right or up.
+bool CameraReversed(const u8* base) { return LoadGuest32(base, 0x86279854) != 0; }
+
+void MoveByMouse(void* camera, const u8* base) {
+  using Clock = std::chrono::steady_clock;
+  static Clock::time_point last;
+  if (camera != base + 0x8625E230) return;
+  mouse_camera = camera;
+  mouse_reach = 0;
+  if (++turn_age > 3) mouse_turn = 0;
+  auto* input = REX_INTERFACE(rex::hid::IInputSystem);
+  if (!input || input->GetPointerModeToApply() != rex::PointerMode::kLocked) return;
+  const rex::PointerDelta moved = input->TakeMotion();
+  const auto now = Clock::now();
+  const bool stale = now - last > std::chrono::milliseconds(100);  // a pause or cutscene in between
+  last = now;
+  if (stale) mouse_turn = 0;
+  if (stale || LoadF32(camera, 580) < 1) return;
+  const float turn = kMouseTurn * onechanbara::mouse_sensitivity * (CameraReversed(base) ? -1 : 1);
+  if (moved.dx != 0) turn_age = 0;
+  mouse_turn += moved.dx * turn;
+  if (moved.dy == 0) return;
+  const bool wide = onechanbara::wide_camera_range;
+  const float per_unit =
+      TiltPerUnit(LoadF32(camera, 556), LoadF32(camera, 552), LoadF32(camera, 576), wide);
+  const float rise = moved.dy * turn / std::max(per_unit, 0.0005f);
+  for (const auto [height, least] : {std::pair{556u, 588u}, std::pair{568u, 604u}}) {
+    const float low = wide ? kLowest : LoadF32(camera, least);
+    const float high = wide ? kHighest : LoadF32(camera, least + 4);
+    StoreF32(camera, height, std::clamp(LoadF32(camera, height) + rise, low, high));
+  }
+  mouse_reach = std::abs(rise);
 }
 }  // namespace
 
-REX_MIDASM_HOOK(WideCameraBegin, (void* r31)) {
+// Both ways through sub_822927E0 have settled the turn here; +632 is the target while locked on, when
+// the game aims the camera itself.
+REX_MIDASM_HOOK(MouseTurn, (void* r31, PPCRegister& f31)) {
+  if (r31 != mouse_camera || mouse_turn == 0) return;
+  if (LoadGuest32(static_cast<const u8*>(r31), 632) == 0) {
+    f31.f64 = f32(f31.f64 + mouse_turn);
+    mouse_reach += std::abs(mouse_turn) * LoadF32(r31, 552);
+  }
+  mouse_turn = 0;
+}
+REX_MIDASM_AT(MouseTurn, 0x82292D10, before, r31, f31);
+
+// f1 is how far the camera may move in one update; past that the game stops turning it and glides it
+// there. What the mouse moves comes on top.
+REX_MIDASM_HOOK(MouseReach, (void* r31, PPCRegister& f1)) {
+  if (r31 == mouse_camera && mouse_reach != 0) f1.f64 = f32(f1.f64 + mouse_reach);
+}
+REX_MIDASM_AT(MouseReach, 0x82294C70, before, r31, f1);
+
+REX_MIDASM_HOOK(WideCameraBegin, (void* r31, PPCContext& c, u8* r13_host)) {
+  MoveByMouse(r31, r13_host - c.r13.u32);
   wide_camera.scale = 0;
   if (!onechanbara::wide_camera_range || LoadF32(r31, 580) < 1) return;  // < 1: not set up yet
   for (size_t i = 0; i < std::size(kCameraLimits); ++i)
@@ -896,7 +969,7 @@ REX_MIDASM_HOOK(WideCameraBegin, (void* r31)) {
   limit(height, 588);
   limit(LoadF32(r31, 568), 604);
 }
-REX_MIDASM_AT(WideCameraBegin, 0x822948DC, before, r31);
+REX_MIDASM_AT(WideCameraBegin, 0x822948DC, before, r31, ctx, r13);
 
 REX_MIDASM_HOOK(WideCameraEnd, (void* r31)) {
   if (wide_camera.scale == 0) return;

@@ -9,6 +9,7 @@
 #include <rl_achievements.h>
 
 #include <rex/app/title_app.h>
+#include <rex/hid/input_system.h>
 #include <rex/kernel/heap.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/logging/log_category.h>
@@ -66,6 +67,14 @@ class OnechanbaraApp : public rex::app::TitleApp {
         !r)
       return r;
     StartAchievements(title.GetAchievementManager());
+    // The mouse camera reads the mouse's motion, which needs the pointer held in the window. From here
+    // on, so that the launcher keeps its pointer. ReXGlue's own mouse stick would move the camera a
+    // second time.
+    if (GetInput().GetSettings().mnk_mode.Get() && onechanbara::Settings().mouse_camera.Get()) {
+      if (auto r = settings_->SetText(rex::SettingLayer::kRuntime, "hid.mnk_mouse", "false"); !r)
+        return r;
+      GetInput().SetPointerMode(rex::PointerMode::kLocked);
+    }
     // onechanbara.depth_of_field off: skip the pass that blends the blurred frame in.
     if (!onechanbara::Settings().depth_of_field.Get())
       return settings_->SetText(rex::SettingLayer::kRuntime, "gpu.xenos.skip_pixel_shaders",

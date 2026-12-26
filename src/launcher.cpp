@@ -148,7 +148,7 @@ std::optional<fs::path> Browse(bool folder) {
 }
 
 // The commit checked out in the source folder the game was built in, or "" (a copy without .git).
-// ponytail: the source's commit, not the build's: after an update whose build failed there is no
+// The source's commit, not the build's: after an update whose build failed there is no
 // notice. Stamp the commit into the exe if that matters.
 std::string SourceCommit() {
   std::error_code ec;
@@ -700,7 +700,8 @@ class LauncherDialog final : public rex::ui::DialogBase {
     ImGui::Checkbox("Wider camera range", &wide_camera_);
     ImGui::SetItemTooltip("The camera can go higher, for a view from above, and lower,\n"
                           "moving closer to look up at the character.");
-    ImGui::Checkbox("Keyboard as controller", &keyboard_);
+    ImGui::Checkbox("Keyboard and mouse", &keyboard_);
+    ImGui::SetItemTooltip("Plays with them too. The Controls tab of OneeVorteXSetup.exe changes the keys.");
     ImGui::Checkbox("Show this launcher at startup", &show_launcher_);
     ImGui::SetItemTooltip("Off: the game starts directly. Hold Shift while starting it to see this again.");
     ImGui::EndTable();

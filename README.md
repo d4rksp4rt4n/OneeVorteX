@@ -35,6 +35,12 @@ performance optimizations, and PC-specific quality-of-life features.
 - **Adjustable camera speed:** The right stick turns the camera at 50% to 200% of the game's own speed.
 - **Wider camera range (optional):** The camera can go higher, for a view from above, and lower, moving closer to look up at the character.
 
+### Controls
+- **Mouse camera:** The mouse turns the camera directly, as in other PC games, with adjustable sensitivity.
+- **Rebinding:** Every key, mouse button and controller button can be changed in the setup's Controls tab,
+  including the mouse wheel. Two layouts are ready to use: mouse and keyboard, or keyboard only.
+- **Stick dead zones:** One for each stick, for worn controllers.
+
 ### Performance Improvements
 - **Consistent 60 FPS:** Improved frame pacing eliminates accumulated
   timer delays, maintaining the game's intended 60 FPS update rate.
@@ -84,7 +90,7 @@ uses PowerShell and Windows tools.
 
 ### 1. Get the setup
 
-- Download `OneeVorteXSetup_v1.2.zip` from the [Releases page](https://github.com/d4rksp4rt4n/OneeVorteX/releases) and extract `OneeVorteXSetup.exe`, **or**
+- Download the latest `OneeVorteXSetup_v….zip` from the [Releases page](https://github.com/d4rksp4rt4n/OneeVorteX/releases) and extract `OneeVorteXSetup.exe`, **or**
 - build it from this repository: run `setup\build.bat`. It uses the C# compiler that comes with
   Windows, so no .NET SDK or Visual Studio is needed for this step.
 
@@ -157,7 +163,6 @@ The options are on the **Settings** tab; resolution, fullscreen and VSync are on
 | Camera speed | How fast the right stick turns the camera, 50% to 200% of the game's own speed. |
 | Wider camera range | The camera can go higher, for a view from above, and lower, moving closer to look up at the character. |
 | Proportional text | Spaces letters by their width; off keeps the console's even spacing. |
-| Keyboard as controller | Play with the keyboard (see *Keyboard controls*). |
 | VSync, Fullscreen | |
 | Game launcher at startup | Off: `onechanbara.exe` starts the game directly. Hold **Shift** while starting it, or run it with `--launcher`, to see the launcher again. |
 
@@ -172,31 +177,39 @@ available*. **Open the setup** in the launcher closes the game and starts the se
 build** there to download the changes and rebuild. To check, both ask GitHub's public API when they open,
 sending only the commit your copy is at. Offline, nothing is shown.
 
-### Keyboard controls
+### Controls
 
-With *Keyboard as controller* on, the keyboard acts as an Xbox 360 controller:
+On the **Controls** tab, click a key or button and press the one you want instead. If something else
+already uses it, the two swap. **Esc** cancels. For a controller, you can also pick the button from the
+list, which works with PlayStation and other pads. The game's own prompts keep showing the Xbox buttons.
 
-| Controller | Keys |
-|---|---|
-| Left stick (move) | W A S D |
-| Right stick (camera) | Arrow keys |
-| A | Space or `;` |
-| B | Backspace or `'` |
-| X | L |
-| Y | P |
-| LB / RB | 1 / 3 |
-| LT / RT | Q or I / E or O |
-| Start | Enter or X |
-| Back | Tab or Z |
-| D-pad | Shift + arrow keys |
-| Left / right stick click | F / K |
+**Use them to play** turns the keyboard and mouse on. They play as an Xbox 360 controller, with one of
+these layouts or your own:
 
-To change a key, add a `keybind_*` line under `[hid]` in `onechanbara.toml`, for example
-`keybind_x = "J"`; several keys are separated by commas (`keybind_a = "Space,J"`). The names are
-`keybind_a`, `_b`, `_x`, `_y`, `_left_shoulder`, `_right_shoulder`, `_left_trigger`, `_right_trigger`,
-`_start`, `_back`, `_dpad_up`/`_down`/`_left`/`_right`, `_lstick_up`/`_down`/`_left`/`_right`,
-`_rstick_up`/`_down`/`_left`/`_right`, `_lstick_press` and `_rstick_press`. `mnk_mouse = true` makes the
-mouse move the camera.
+| Action | Xbox 360 | Mouse and keyboard | Keyboard only |
+|---|---|---|---|
+| Move | Left stick | W A S D | W A S D |
+| Camera | Right stick | Mouse, or I J K L | Arrow keys |
+| Attack | X | Left click | L |
+| Kick | Y | E | P |
+| Special | B | F | Backspace or `'` |
+| Evade | A | Space | Space or `;` |
+| Lock on | RB | Right click | 3 |
+| Reload, clean the sword | LB | Middle click or R | 1 |
+| Change weapon | LT | Mouse wheel or Q | Q or I |
+| Right trigger | RT | Shift | E or O |
+| Pause | Start | Enter or Esc | Enter or X |
+| Items | Back | Tab | Tab or Z |
+| Status / Map | D-pad down / left | Arrow keys | Shift + arrow keys |
+| Stick clicks | | C / V | F / K |
+
+The game's **Options** menu has the switches for vibration and a reversed camera; the mouse follows the
+reversed camera too.
+
+By hand, these are the `keybind_*` lines under `[hid]` in `onechanbara.toml` (`keybind_x = "LMB"`, several
+keys separated by commas), `pad_remap` for the controller (`"a=x,x=a"` swaps A and X), and
+`left_stick_deadzone` and `right_stick_deadzone` (0 to 0.5). `mouse_camera` and `mouse_sensitivity` are
+under `[onechanbara]`.
 
 ### Updating
 
@@ -234,6 +247,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `onechanbara.depth_of_field` off skips the depth-of-field pass (through SDK patch `0004`).
   - `onechanbara.fov_scale` widens or narrows the camera's field of view.
   - `onechanbara.camera_speed` changes how fast the right stick turns the camera.
+  - `onechanbara.mouse_camera` turns and tilts the camera by as much as the mouse moves, and `onechanbara.mouse_sensitivity` sets how much.
   - `onechanbara.wide_camera_range` raises and lowers the camera's height limits, and moves it in as it is lowered, and tilts it as fast as it turns.
   - Fills the open top of the sky in chapter 11 and at the start of chapter 12 with cloud grey instead of black.
   - Fixes frame-timing issues caused by Windows timer wake-up latency, maintaining consistent 60 FPS pacing.
@@ -253,6 +267,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `0012` clears the new render target in hardware instead of transferring an area the game has just cleared, when the values are certain (depth 0 or 1, stencil 0 and a constant color). It follows `gpu.xenos.skip_transfers_under_overwriting_rectangles`. D3D12 only.
   - `0013` adds `gpu.xenos.tiled_depth_resolve_fix_last_only` (on by default), which makes the `0003` fix save the depth of a frame tile only when it is expected to be the last time in the frame, going by the last 120 frames, instead of up to 11 times. When an effect stops, one frame can use the depth of the previous one.
   - `0014` adds `ui.achievement_toasts` (on by default), so the game can hide ReXGlue's unlock toast while RecompLauncher shows its own.
+  - `0015` adds `hid.pad_remap`, which swaps controller buttons, and lets Shift, Ctrl, Alt and the mouse wheel be used as keys. Holding one of the first three no longer stops the other keys. It also makes the stick dead zone work in every direction, and makes a locked pointer report the mouse's motion when it was outside the window at the start.
 
 - **`config/onechanbara.toml`**: Provides the default PC configuration:
   - 3x internal rendering resolution (2160p).

@@ -133,6 +133,27 @@
       </Setter>
     </Style>
 
+    <!-- a key or button on the Controls tab; red while it waits for a new one -->
+    <Style x:Key="Key" TargetType="Button">
+      <Setter Property="Foreground" Value="{StaticResource Fg}"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Width" Value="104"/><Setter Property="Height" Value="25"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="b" Background="{StaticResource Raised}" BorderBrush="#58525E" BorderThickness="1" CornerRadius="5">
+              <TextBlock Text="{TemplateBinding Content}" Margin="6,0" HorizontalAlignment="Center" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#FF8A94"/></Trigger>
+              <Trigger Property="Tag" Value="listening"><Setter TargetName="b" Property="Background" Value="{StaticResource Accent}"/><Setter TargetName="b" Property="BorderBrush" Value="#FF8A94"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <!-- switch: label left, switch right -->
     <Style TargetType="CheckBox">
       <Setter Property="Foreground" Value="{StaticResource Fg}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Height" Value="30"/>
@@ -242,6 +263,7 @@
         <StackPanel Orientation="Horizontal" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="16,8,0,0">
           <RadioButton x:Name="TabHome" Style="{StaticResource Tab}" GroupName="tabs" Content="Home"/>
           <RadioButton x:Name="TabSettings" Style="{StaticResource Tab}" GroupName="tabs" Content="Settings"/>
+          <RadioButton x:Name="TabControls" Style="{StaticResource Tab}" GroupName="tabs" Content="Controls"/>
           <RadioButton x:Name="TabDlc" Style="{StaticResource Tab}" GroupName="tabs" Content="DLC"/>
           <RadioButton x:Name="TabLog" Style="{StaticResource Tab}" GroupName="tabs" Content="Log"/>
         </StackPanel>
@@ -394,18 +416,71 @@
 
           <Border Grid.Column="4" Background="{StaticResource Card}" CornerRadius="8" Padding="16,14">
             <StackPanel>
-              <TextBlock Style="{StaticResource Section}" Text="CAMERA AND CONTROLS"/>
+              <TextBlock Style="{StaticResource Section}" Text="CAMERA AND START"/>
               <DockPanel Margin="0,0,0,2"><TextBlock x:Name="FovText" DockPanel.Dock="Right" Style="{StaticResource Muted}"/><TextBlock Text="Field of view"/></DockPanel>
               <Slider x:Name="Fov" Minimum="50" Maximum="150" TickFrequency="5" LargeChange="10" SmallChange="5" Value="100" Tag="Higher shows more around the character."/>
               <DockPanel Margin="0,12,0,2"><TextBlock x:Name="SpeedText" DockPanel.Dock="Right" Style="{StaticResource Muted}"/><TextBlock Text="Camera speed"/></DockPanel>
               <Slider x:Name="Speed" Minimum="50" Maximum="200" TickFrequency="10" LargeChange="10" SmallChange="10" Value="100" Tag="How fast the right stick turns the camera."/>
               <CheckBox x:Name="Wide" Content="Wider camera range" Margin="0,10,0,0" Tag="The camera goes higher, and lower with a closer look up."/>
-              <CheckBox x:Name="Keyboard" Content="Keyboard as controller" Tag="Play with keyboard and mouse."/>
               <CheckBox x:Name="GameLauncher" Content="Game launcher at startup" Tag="The game's own launcher before it starts (Shift shows it when off)."/>
             </StackPanel>
           </Border>
 
           <TextBlock x:Name="Hint" Grid.Row="1" Grid.ColumnSpan="5" Style="{StaticResource Muted}" VerticalAlignment="Center" Text="Point at a setting to see what it does."/>
+        </Grid>
+
+        <!-- Controls: the rows are made in SetupControls.cs -->
+        <Grid x:Name="Controls" Visibility="Collapsed">
+          <Grid.RowDefinitions><RowDefinition Height="38"/><RowDefinition Height="*"/><RowDefinition Height="34"/></Grid.RowDefinitions>
+          <DockPanel VerticalAlignment="Top">
+            <Border DockPanel.Dock="Left" Background="{StaticResource Card}" CornerRadius="6" Padding="3" Width="290">
+              <UniformGrid Rows="1">
+                <RadioButton x:Name="ForKeys" Style="{StaticResource Seg}" GroupName="device" Content="Keyboard and mouse"/>
+                <RadioButton x:Name="ForPad" Style="{StaticResource Seg}" GroupName="device" Content="Controller"/>
+              </UniformGrid>
+            </Border>
+            <Button x:Name="ResetPad" DockPanel.Dock="Right" Content="Reset buttons" Height="30" Padding="14,0" Visibility="Collapsed"/>
+            <StackPanel x:Name="KeyBar" Orientation="Horizontal" HorizontalAlignment="Right">
+              <TextBlock Style="{StaticResource Muted}" Text="Layout" VerticalAlignment="Center" Margin="0,0,10,0"/>
+              <Border Background="{StaticResource Card}" CornerRadius="6" Padding="3" Width="430">
+                <UniformGrid Rows="1">
+                  <RadioButton x:Name="LayoutMouse" Style="{StaticResource Seg}" GroupName="layout" Content="Mouse and keyboard" Tag="The mouse turns the camera and attacks."/>
+                  <RadioButton x:Name="LayoutKeys" Style="{StaticResource Seg}" GroupName="layout" Content="Keyboard only" Tag="No mouse: the arrow keys turn the camera."/>
+                  <RadioButton x:Name="LayoutOwn" Style="{StaticResource Seg}" GroupName="layout" Content="Your own" IsEnabled="False"/>
+                </UniformGrid>
+              </Border>
+            </StackPanel>
+          </DockPanel>
+          <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Border Background="{StaticResource Card}" CornerRadius="8" Padding="16,10"><StackPanel x:Name="Keys0"/></Border>
+            <Border Grid.Column="2" Background="{StaticResource Card}" CornerRadius="8" Padding="16,10,8,10">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel Margin="0,0,8,0">
+                <StackPanel x:Name="Keys1"/>
+                <StackPanel x:Name="Sticks">
+                  <TextBlock Style="{StaticResource Section}" Text="STICKS"/>
+                  <DockPanel Margin="0,0,0,2"><TextBlock x:Name="LeftDeadText" DockPanel.Dock="Right" Style="{StaticResource Muted}"/><TextBlock Text="Left dead zone"/></DockPanel>
+                  <Slider x:Name="LeftDead" Maximum="50" TickFrequency="1" LargeChange="5" SmallChange="1" Tag="Raise it if the character moves by itself."/>
+                  <DockPanel Margin="0,12,0,2"><TextBlock x:Name="RightDeadText" DockPanel.Dock="Right" Style="{StaticResource Muted}"/><TextBlock Text="Right dead zone"/></DockPanel>
+                  <Slider x:Name="RightDead" Maximum="50" TickFrequency="1" LargeChange="5" SmallChange="1" Tag="Raise it if the camera turns by itself."/>
+                </StackPanel>
+              </StackPanel></ScrollViewer>
+            </Border>
+            <Border Grid.Column="4" Background="{StaticResource Card}" CornerRadius="8" Padding="16,10">
+              <StackPanel>
+                <StackPanel x:Name="MouseCard">
+                  <TextBlock Style="{StaticResource Section}" Text="KEYBOARD AND MOUSE" Margin="0,0,0,4"/>
+                  <CheckBox x:Name="Keyboard" Content="Use them to play" Height="27" Tag="Off: only controllers play."/>
+                  <CheckBox x:Name="MouseCam" Content="Mouse turns the camera" Height="27" Tag="Moves the view directly, like in other PC games."/>
+                  <DockPanel Margin="0,3,0,0"><TextBlock x:Name="MouseSpeedText" DockPanel.Dock="Right" Style="{StaticResource Muted}"/><TextBlock Text="Mouse sensitivity"/></DockPanel>
+                  <Slider x:Name="MouseSpeed" Minimum="10" Maximum="400" TickFrequency="5" LargeChange="10" SmallChange="5" Value="100" Margin="0,0,0,8" Tag="How far the camera turns when you move the mouse."/>
+                </StackPanel>
+                <StackPanel x:Name="Keys2"/>
+              </StackPanel>
+            </Border>
+          </Grid>
+          <TextBlock x:Name="KeyHint" Grid.Row="2" Style="{StaticResource Muted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+          <StackPanel x:Name="PadPick" Grid.Row="2" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed"/>
         </Grid>
 
         <!-- DLC -->

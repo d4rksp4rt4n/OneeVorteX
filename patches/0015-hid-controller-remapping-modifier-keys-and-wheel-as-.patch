@@ -1,0 +1,597 @@
+From aeb4580d9737384a90a4335af5d22b16f91fc25e Mon Sep 17 00:00:00 2001
+From: d4rksp4rt4n <207895001+d4rksp4rt4n@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 23:08:54 -0300
+Subject: [PATCH] hid: controller remapping, modifier keys and wheel as
+ bindings
+
+Add hid.pad_remap ("a=x,x=a"), which swaps controller buttons before the
+title sees them. Let Shift, Ctrl, Alt and the mouse wheel be bound like
+other keys, and keep other keys working while one of the first three is
+held. Apply the stick dead zones in every direction.
+
+Enter relative mouse mode before capturing the mouse, so a locked pointer
+reports motion when it was outside the window at the start.
+---
+ include/rex/hid/input_system.h       |   2 +
+ src/base/input_source.cpp            |   8 ++
+ src/hid/input_internal.h             |  20 +++++
+ src/hid/input_system.cpp             |  14 +++-
+ src/hid/keyboard_mouse_pad.cpp       |  59 ++++++++++++--
+ src/hid/merge.cpp                    |  96 +++++++++++++++++++++--
+ src/ui/sdl3/sdl3_ui_driver.cpp       |   4 +-
+ tests/unit/hid/input_source_test.cpp |  15 +++-
+ tests/unit/hid/input_system_test.cpp | 111 +++++++++++++++++++++++++++
+ 9 files changed, 312 insertions(+), 17 deletions(-)
+
+diff --git a/include/rex/hid/input_system.h b/include/rex/hid/input_system.h
+index 59aba13..04edd60 100644
+--- a/include/rex/hid/input_system.h
++++ b/include/rex/hid/input_system.h
+@@ -39,6 +39,8 @@ class REX_HID_API InputSettings final : public SettingOwner {
+   REX_SETTING(bool, guide_button, false, "Pass the guide button to the title");
+   REX_SETTING(f64, left_stick_deadzone, 0.0, "Left stick deadzone", Range{0.0, 0.99});
+   REX_SETTING(f64, right_stick_deadzone, 0.0, "Right stick deadzone", Range{0.0, 0.99});
++  REX_SETTING(std::string, pad_remap, "",
++              "Pad buttons that trade places, game's=pad's, comma separated, as in a=x,x=a");
+   REX_SETTING(bool, mnk_mode, false, "Keyboard and mouse act as a pad");
+   REX_SETTING(bool, mnk_mouse, false, "The mouse moves the right stick");
+   REX_SETTING(f64, mnk_sensitivity, 1.0, "Mouse to stick sensitivity", Range{0.01, 100.0});
+diff --git a/src/base/input_source.cpp b/src/base/input_source.cpp
+index 8664221..ca0e828 100644
+--- a/src/base/input_source.cpp
++++ b/src/base/input_source.cpp
+@@ -41,6 +41,14 @@ std::string_view GetPadButtonName(PadInput button) {
+       return source;
+     }
+   }
++  // Alone, Shift, Control and Alt are keys like the others.
++  if (const VirtualKey key = ParseVirtualKey(text);
++      key == VirtualKey::kShift || key == VirtualKey::kControl || key == VirtualKey::kMenu) {
++    InputSource source;
++    source.type = InputSourceType::kKey;
++    source.code = static_cast<u16>(key);
++    return source;
++  }
+   auto chord = ParseKeyChord(text);
+   if (!chord) {
+     return Err<InputSource>(std::move(chord.error()));
+diff --git a/src/hid/input_internal.h b/src/hid/input_internal.h
+index 40c5ba4..df9a3bb 100644
+--- a/src/hid/input_internal.h
++++ b/src/hid/input_internal.h
+@@ -12,10 +12,12 @@
+ 
+ #include <array>
+ #include <atomic>
++#include <chrono>
+ #include <deque>
+ #include <memory>
+ #include <mutex>
+ #include <string>
++#include <string_view>
+ #include <vector>
+ 
+ #include <rex/input_keys.h>
+@@ -78,6 +80,20 @@ void MergeInto(rex::hid::PadState& dst, const rex::hid::PadState& src);
+  */
+ bool IsNeutral(const rex::hid::PadState& state);
+ 
++/** The buttons and triggers hid.pad_remap names: for each one the game reads, the one that presses it. */
++inline constexpr size_t kRemapInputs = 12;
++using PadRemap = std::array<u8, kRemapInputs>;
++inline constexpr PadRemap kNoRemap = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
++
++/** Reads "a=x,x=a": the pad's X presses the game's A and the reverse. Skips what it does not know. */
++PadRemap ParsePadRemap(std::string_view text);
++
++/** Moves the buttons of a pad, from one button to another only. */
++u16 RemapButtons(u16 buttons, const PadRemap& remap);
++
++/** Moves the buttons and triggers of a pad. A button presses a trigger fully. */
++void RemapPad(rex::hid::PadState& state, const PadRemap& remap);
++
+ /**
+  * Applies the radial stick deadzones.
+  *
+@@ -259,10 +275,12 @@ class KeyboardMousePad final : public rex::hid::IInputDriver {
+   void OnChar(const InputEvent& event);
+   void OnButton(const InputEvent& event, bool down);
+   void OnMotion(const InputEvent& event);
++  void OnWheel(const InputEvent& event);
+   void OnFocusLost();
+   void SetKeyState(u16 key, bool down);
+   void LatchPresses(u16 key);
+   void PushKeystroke(const rex::hid::PadKeystroke& keystroke);
++  bool IsDown(VirtualKey key) const;
+   bool IsPressed(size_t index) const;
+ 
+   rex::hid::InputSettings& settings_;
+@@ -272,6 +290,8 @@ class KeyboardMousePad final : public rex::hid::IInputDriver {
+   std::array<std::vector<KeyChord>, kBindCount> binds_;
+   u32 bind_generation_ = 0;
+   bool key_down_[256] = {};
++  /** When the press a wheel step stands for ends, up then down. */
++  std::array<std::chrono::steady_clock::time_point, 2> wheel_until_{};
+   u16 pressed_ = 0;
+   f32 mouse_dx_ = 0.0f;
+   f32 mouse_dy_ = 0.0f;
+diff --git a/src/hid/input_system.cpp b/src/hid/input_system.cpp
+index af4990e..472af48 100644
+--- a/src/hid/input_system.cpp
++++ b/src/hid/input_system.cpp
+@@ -80,6 +80,8 @@ struct InputSystem::State {
+   std::array<u32, detail::kMaxUsers> packet{};
+   std::array<rex::hid::PadState, detail::kMaxUsers> last_state{};
+   std::array<u64, detail::kMaxUsers> last_signature{};
++  detail::PadRemap remap = detail::kNoRemap;
++  u64 remap_generation = 0; /**< Of hid.pad_remap when remap was read. */
+   std::atomic<i32> ui_blocks{0};
+ 
+   std::atomic<bool> focused{true};
+@@ -226,6 +228,12 @@ Result<rex::hid::PadState> InputSystem::State::ReadRawLocked(u32 user) {
+   if (user >= detail::kMaxUsers || users[user].empty()) {
+     return std::unexpected(NotFound("no pad is assigned to the user"));
+   }
++  auto& remap_setting = owner.GetSettings().pad_remap;
++  if (const u64 generation = remap_setting.GetGeneration(); generation != remap_generation) {
++    remap_generation = generation;
++    remap = detail::ParsePadRemap(remap_setting.Get());
++  }
++  const bool remapped = remap != detail::kNoRemap;
+   rex::hid::PadState merged;
+   bool any = false;
+   for (const detail::DeviceKey& key : users[user]) {
+@@ -236,8 +244,12 @@ Result<rex::hid::PadState> InputSystem::State::ReadRawLocked(u32 user) {
+     if (key.source == keyboard_mouse_source && !IsActive()) {
+       *state = rex::hid::PadState{};
+     }
+-    active.Observe(user, key, *state);
+     u16 pressed = sources[key.source]->TakeDevicePresses(key.id);
++    if (remapped && key.source != keyboard_mouse_source) {
++      detail::RemapPad(*state, remap);
++      pressed = detail::RemapButtons(pressed, remap);
++    }
++    active.Observe(user, key, *state);
+     for (detail::Device& device : devices) {
+       if (device.key == key) {
+         pressed |= static_cast<u16>(state->buttons & ~device.seen_buttons);
+diff --git a/src/hid/keyboard_mouse_pad.cpp b/src/hid/keyboard_mouse_pad.cpp
+index bf5fa60..9d53df4 100644
+--- a/src/hid/keyboard_mouse_pad.cpp
++++ b/src/hid/keyboard_mouse_pad.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <chrono>
+ #include <cstring>
+ #include <ranges>
+ #include <utility>
+@@ -41,11 +42,20 @@ KeyModifiers HeldModifiers(const bool (&key_down)[256]) {
+   return mods;
+ }
+ 
+-bool IsBindPressed(const bool (&key_down)[256], const std::vector<KeyChord>& chords) {
+-  const KeyModifiers live = HeldModifiers(key_down);
+-  return std::ranges::any_of(chords, [&](const KeyChord& chord) {
+-    const u16 index = static_cast<u16>(chord.key);
+-    return chord.modifiers == live && index < 256 && key_down[index];
++/**
++ * Whether the held modifiers let a chord fire. Modifiers it does not name are ignored, as a key held
++ * for something else must not stop the others, unless they make another binding of the same key.
++ */
++bool MatchesModifiers(const KeyChord& chord, KeyModifiers live,
++                      const std::array<std::vector<KeyChord>, kBindCount>& binds) {
++  if (!HasFlags(live, chord.modifiers)) {
++    return false;
++  }
++  return std::ranges::none_of(binds, [&](const std::vector<KeyChord>& chords) {
++    return std::ranges::any_of(chords, [&](const KeyChord& other) {
++      return other.key == chord.key && other.modifiers != chord.modifiers &&
++             HasFlags(other.modifiers, chord.modifiers) && HasFlags(live, other.modifiers);
++    });
+   });
+ }
+ 
+@@ -172,6 +182,12 @@ constexpr std::array<std::pair<size_t, u16>, 15> kButtonBinds = {{
+     {kBindDPadRight, rex::hid::kPadDPadRight},
+ }};
+ 
++/**
++ * How long a wheel step holds what it is bound to: long enough for a title that reads the pad once a
++ * frame to see it at 30 fps, and steps of one flick count as one press.
++ */
++constexpr std::chrono::milliseconds kWheelPress{80};
++
+ Error NotConnected() {
+   return Error(ErrorCategory::kNotFound, "keyboard and mouse emulation is off");
+ }
+@@ -200,6 +216,9 @@ void KeyboardMousePad::RefreshBinds() {
+     for (const InputSource& source : bindings_.GetSources(i)) {
+       if (source.type == InputSourceType::kKey) {
+         fresh[i].push_back({static_cast<VirtualKey>(source.code), source.modifiers});
++      } else if (source.type == InputSourceType::kMouseWheel) {
++        fresh[i].push_back(
++            {source.sign > 0 ? VirtualKey::kWheelUp : VirtualKey::kWheelDown, source.modifiers});
+       }
+     }
+   }
+@@ -246,8 +265,19 @@ Result<rex::hid::PadCapabilities> KeyboardMousePad::GetDeviceCapabilities(
+   return MakeFullPadCapabilities();
+ }
+ 
++bool KeyboardMousePad::IsDown(VirtualKey key) const {
++  if (key == VirtualKey::kWheelUp || key == VirtualKey::kWheelDown) {
++    return std::chrono::steady_clock::now() < wheel_until_[key == VirtualKey::kWheelUp ? 0 : 1];
++  }
++  const u16 index = static_cast<u16>(key);
++  return index < 256 && key_down_[index];
++}
++
+ bool KeyboardMousePad::IsPressed(size_t index) const {
+-  return IsBindPressed(key_down_, binds_[index]);
++  const KeyModifiers live = HeldModifiers(key_down_);
++  return std::ranges::any_of(binds_[index], [&](const KeyChord& chord) {
++    return IsDown(chord.key) && MatchesModifiers(chord, live, binds_);
++  });
+ }
+ 
+ Result<rex::hid::PadState> KeyboardMousePad::GetDeviceState(rex::hid::PadDeviceID id) {
+@@ -376,6 +406,9 @@ void KeyboardMousePad::OnEvent(InputEvent& event) {
+     case InputEvent::Type::kMotion:
+       OnMotion(event);
+       break;
++    case InputEvent::Type::kWheel:
++      OnWheel(event);
++      break;
+     case InputEvent::Type::kFocusLost:
+       OnFocusLost();
+       break;
+@@ -401,7 +434,7 @@ void KeyboardMousePad::LatchPresses(u16 key) {
+   const KeyModifiers live = HeldModifiers(key_down_);
+   for (const auto& [index, bit] : kButtonBinds) {
+     if (std::ranges::any_of(binds_[index], [&](const KeyChord& chord) {
+-          return static_cast<u16>(chord.key) == key && chord.modifiers == live;
++          return static_cast<u16>(chord.key) == key && MatchesModifiers(chord, live, binds_);
+         })) {
+       pressed_ = static_cast<u16>(pressed_ | bit);
+     }
+@@ -496,10 +529,22 @@ void KeyboardMousePad::OnMotion(const InputEvent& event) {
+   mouse_dy_ += event.dy;
+ }
+ 
++void KeyboardMousePad::OnWheel(const InputEvent& event) {
++  if (!IsEnabled() || IsPassthrough() || event.scroll_y == 0.0f ||
++      !focused_.load(std::memory_order_relaxed)) {
++    return;
++  }
++  std::lock_guard lock(mutex_);
++  const bool up = event.scroll_y > 0.0f;
++  wheel_until_[up ? 0 : 1] = std::chrono::steady_clock::now() + kWheelPress;
++  LatchPresses(static_cast<u16>(up ? VirtualKey::kWheelUp : VirtualKey::kWheelDown));
++}
++
+ void KeyboardMousePad::OnFocusLost() {
+   pointer_lock_.store(false, std::memory_order_relaxed);
+   std::lock_guard lock(mutex_);
+   std::memset(key_down_, 0, sizeof(key_down_));
++  wheel_until_ = {};
+   pressed_ = 0;
+   mouse_dx_ = 0.0f;
+   mouse_dy_ = 0.0f;
+diff --git a/src/hid/merge.cpp b/src/hid/merge.cpp
+index fb912e0..6cc9545 100644
+--- a/src/hid/merge.cpp
++++ b/src/hid/merge.cpp
+@@ -10,8 +10,12 @@
+  */
+ 
+ #include <algorithm>
++#include <array>
+ #include <cmath>
+ #include <cstdlib>
++#include <string_view>
++
++#include <rex/string/text.h>
+ 
+ #include "hid/input_internal.h"
+ 
+@@ -33,18 +37,40 @@ void ApplyRadial(f64 percentage, i16& axis_x, i16& axis_y) {
+   if (percentage <= 0.0 || percentage >= 1.0) {
+     return;
+   }
+-  const f64 deadzone = kThumbstickMax * percentage;
+-  const f64 theta = std::atan2(static_cast<f64>(axis_y), static_cast<f64>(axis_x));
+-  const f64 cutoff_x = std::cos(theta) * deadzone;
+-  const f64 cutoff_y = std::sin(theta) * deadzone;
+-  if (axis_x > -cutoff_x && axis_x < cutoff_x) {
++  if (std::hypot(static_cast<f64>(axis_x), static_cast<f64>(axis_y)) <
++      kThumbstickMax * percentage) {
+     axis_x = 0;
+-  }
+-  if (axis_y > -cutoff_y && axis_y < cutoff_y) {
+     axis_y = 0;
+   }
+ }
+ 
++struct RemapInput {
++  std::string_view name;
++  u16 button; /**< 0 for the triggers. */
++};
++
++constexpr std::array<RemapInput, kRemapInputs> kRemapNames = {{
++    {"a", rex::hid::kPadA},
++    {"b", rex::hid::kPadB},
++    {"x", rex::hid::kPadX},
++    {"y", rex::hid::kPadY},
++    {"left_shoulder", rex::hid::kPadLeftShoulder},
++    {"right_shoulder", rex::hid::kPadRightShoulder},
++    {"left_trigger", 0},
++    {"right_trigger", 0},
++    {"back", rex::hid::kPadBack},
++    {"start", rex::hid::kPadStart},
++    {"lstick_press", rex::hid::kPadLeftThumb},
++    {"rstick_press", rex::hid::kPadRightThumb},
++}};
++constexpr size_t kRemapLeftTrigger = 6;
++constexpr size_t kRemapRightTrigger = 7;
++
++size_t FindRemapInput(std::string_view name) {
++  const auto it = std::ranges::find(kRemapNames, string::Trim(name), &RemapInput::name);
++  return static_cast<size_t>(it - kRemapNames.begin());
++}
++
+ }  // namespace
+ 
+ void MergeInto(rex::hid::PadState& dst, const rex::hid::PadState& src) {
+@@ -68,6 +94,62 @@ bool IsNeutral(const rex::hid::PadState& state) {
+          !PastDeadzone(state.thumb_rx) && !PastDeadzone(state.thumb_ry);
+ }
+ 
++PadRemap ParsePadRemap(std::string_view text) {
++  PadRemap remap = kNoRemap;
++  while (!text.empty()) {
++    const size_t comma = text.find(',');
++    const std::string_view pair = text.substr(0, comma);
++    text = comma == std::string_view::npos ? std::string_view{} : text.substr(comma + 1);
++    const size_t equals = pair.find('=');
++    if (equals == std::string_view::npos) {
++      continue;
++    }
++    const size_t input = FindRemapInput(pair.substr(0, equals));
++    const size_t source = FindRemapInput(pair.substr(equals + 1));
++    if (input < kRemapInputs && source < kRemapInputs) {
++      remap[input] = static_cast<u8>(source);
++    }
++  }
++  return remap;
++}
++
++u16 RemapButtons(u16 buttons, const PadRemap& remap) {
++  u16 out = buttons;
++  for (const RemapInput& input : kRemapNames) {
++    out = static_cast<u16>(out & ~input.button);
++  }
++  for (size_t i = 0; i < kRemapInputs; ++i) {
++    if (buttons & kRemapNames[remap[i]].button) {
++      out = static_cast<u16>(out | kRemapNames[i].button);
++    }
++  }
++  return out;
++}
++
++void RemapPad(rex::hid::PadState& state, const PadRemap& remap) {
++  const auto pressure = [&, before = state](size_t input) -> u8 {
++    const size_t source = remap[input];
++    if (source == kRemapLeftTrigger) {
++      return before.left_trigger;
++    }
++    if (source == kRemapRightTrigger) {
++      return before.right_trigger;
++    }
++    return before.buttons & kRemapNames[source].button ? 0xFF : 0;
++  };
++  u16 buttons = RemapButtons(state.buttons, remap);
++  for (size_t i = 0; i < kRemapInputs; ++i) {
++    if (pressure(i) >= kTriggerThreshold) {
++      buttons = static_cast<u16>(buttons | kRemapNames[i].button);
++    }
++  }
++  const u8 left = pressure(kRemapLeftTrigger);
++  const u8 right = pressure(kRemapRightTrigger);
++  state.buttons = buttons;
++  state.left_trigger = left;
++  state.right_trigger = right;
++}
++
+ void ApplyDeadzones(rex::hid::PadState& state, f64 left, f64 right) {
+   ApplyRadial(left, state.thumb_lx, state.thumb_ly);
+   ApplyRadial(right, state.thumb_rx, state.thumb_ry);
+diff --git a/src/ui/sdl3/sdl3_ui_driver.cpp b/src/ui/sdl3/sdl3_ui_driver.cpp
+index 66350ba..f7b1205 100644
+--- a/src/ui/sdl3/sdl3_ui_driver.cpp
++++ b/src/ui/sdl3/sdl3_ui_driver.cpp
+@@ -633,11 +633,13 @@ void SDL3UIDriver::SetPointerMode(PointerMode mode) {
+   if (mode != PointerMode::kLocked || !s.window) {
+     return;
+   }
+-  SDL_CaptureMouse(true);
++  // Before any capture: leaving a capture for relative mode takes the mouse focus from a window the
++  // pointer has not entered yet, and its motion then names no window.
+   if (SDL_SetWindowRelativeMouseMode(s.window, true)) {
+     s.relative = true;
+     return;
+   }
++  SDL_CaptureMouse(true);
+   REXUI_WARN("pointer lock is unavailable, mouse look recenters the pointer instead, {}",
+              SDL_GetError());
+   int width = 0;
+diff --git a/tests/unit/hid/input_source_test.cpp b/tests/unit/hid/input_source_test.cpp
+index ccea08f..4d5293d 100644
+--- a/tests/unit/hid/input_source_test.cpp
++++ b/tests/unit/hid/input_source_test.cpp
+@@ -122,10 +122,23 @@ REX_TEST_CASE("InputSource The wheel parses to a direction and writes back",
+   CHECK(InputSourceToString(*down) == "Ctrl+WheelDown");
+ }
+ 
++REX_TEST_CASE("InputSource A modifier alone is a key", "[hid][input_source]") {
++  for (const auto& [text, key] : {std::pair{"Shift", rex::VirtualKey::kShift},
++                                  std::pair{"Control", rex::VirtualKey::kControl},
++                                  std::pair{"Alt", rex::VirtualKey::kMenu}}) {
++    auto parsed = ParseInputSource(text);
++    REQUIRE(parsed);
++    CHECK(parsed->type == InputSourceType::kKey);
++    CHECK(parsed->code == static_cast<rex::u16>(key));
++    CHECK(parsed->modifiers == KeyModifiers::kNone);
++    CHECK(InputSourceToString(*parsed) == text);
++  }
++}
++
+ REX_TEST_CASE("InputSource Text that names no input is rejected as a config error",
+               "[hid][input_source]") {
+   for (const std::string_view text :
+-       {"", "Shift", "Ctrl+", "NoSuchKey", "Shift+PadA", "PadA+W", "padA", "lstick"}) {
++       {"", "Shift+Alt", "Ctrl+", "NoSuchKey", "Shift+PadA", "PadA+W", "padA", "lstick"}) {
+     auto parsed = ParseInputSource(text);
+     CHECK_FALSE(parsed);
+     if (!parsed) {
+diff --git a/tests/unit/hid/input_system_test.cpp b/tests/unit/hid/input_system_test.cpp
+index 29455f4..9940a77 100644
+--- a/tests/unit/hid/input_system_test.cpp
++++ b/tests/unit/hid/input_system_test.cpp
+@@ -13,14 +13,17 @@
+ #include "input_harness.h"
+ #include "../ui/ui_harness.h"
+ 
++#include <chrono>
+ #include <mutex>
+ #include <string>
++#include <thread>
+ #include <utility>
+ #include <vector>
+ 
+ #include <rex/input_keys.h>
+ #include <rex/hid/binding.h>
+ #include <rex/logging/logger.h>
++#include <rex/settings_registry.h>
+ 
+ using namespace rex::test_input;
+ 
+@@ -298,6 +301,114 @@ REX_TEST_CASE("keyboard and mouse feed a pad when enabled", "[hid]") {
+   app.Shutdown();
+ }
+ 
++REX_TEST_CASE("a wheel step presses what it is bound to and lets go by itself", "[hid]") {
++  rex::test_ui::UIApp app;
++  app.input_drivers = "none";
++  REQUIRE(app.Start());
++  rex::hid::IInputSystem& input = app.GetInput();
++  REQUIRE(input.GetSettings().mnk_mode.Set(true));
++  REQUIRE(REX_SETTINGS().SetText("hid.keybind_left_trigger", "Q,WheelUp"));
++  REQUIRE(REX_SETTINGS().SetText("hid.keybind_left_shoulder", "WheelDown"));
++  const auto roll = [&](rex::f32 detents) {
++    rex::test_ui::DeliverWheel(detents);
++    app.Pump();
++    return input.GetState(0)->state;
++  };
++  CHECK(roll(1.0f).left_trigger == 0xFF);
++  CHECK(roll(-1.0f).buttons == rex::hid::kPadLeftShoulder);
++  std::this_thread::sleep_for(std::chrono::milliseconds(120));
++  CHECK(input.GetState(0)->state.left_trigger == 0);
++  CHECK(input.GetState(0)->state.buttons == 0);
++  app.Shutdown();
++}
++
++REX_TEST_CASE("a held modifier does not stop the other keys", "[hid]") {
++  using Type = rex::InputEvent::Type;
++  using Key = rex::VirtualKey;
++  rex::test_ui::UIApp app;
++  app.input_drivers = "none";
++  REQUIRE(app.Start());
++  rex::hid::IInputSystem& input = app.GetInput();
++  REQUIRE(input.GetSettings().mnk_mode.Set(true));
++  REQUIRE(REX_SETTINGS().SetText("hid.keybind_right_shoulder", "Shift"));
++  const auto key = [&](Type type, Key which) {
++    rex::test_ui::DeliverKey(type, which);
++    app.Pump();
++    return input.GetState(0)->state;
++  };
++  CHECK(key(Type::kKeyDown, Key::kShift).buttons == rex::hid::kPadRightShoulder);
++  CHECK(key(Type::kKeyDown, Key::kW).thumb_ly == INT16_MAX);
++  CHECK(key(Type::kKeyDown, Key::kSpace).buttons ==
++        (rex::hid::kPadRightShoulder | rex::hid::kPadA));
++  (void)key(Type::kKeyUp, Key::kSpace);
++
++  // Shift+Up is a binding of its own, so Up alone does not also fire.
++  auto up = key(Type::kKeyDown, Key::kUp);
++  CHECK(up.buttons == (rex::hid::kPadRightShoulder | rex::hid::kPadDPadUp));
++  CHECK(up.thumb_ry == 0);
++  up = key(Type::kKeyUp, Key::kShift);
++  CHECK(up.buttons == 0);
++  CHECK(up.thumb_ry == INT16_MAX);
++  app.Shutdown();
++}
++
++REX_TEST_CASE("pad buttons and triggers trade places", "[hid]") {
++  Run("fake_a", [](rex::hid::IInputSystem& input) {
++    g_fake[0].devices = {MakePad(1, 0)};
++    const auto read = [&](rex::hid::PadState state) {
++      g_fake[0].states[1] = state;
++      return input.GetState(0)->state;
++    };
++    CHECK(read(Buttons(rex::hid::kPadX)).buttons == rex::hid::kPadX);
++
++    REQUIRE(input.GetSettings().pad_remap.Set(
++        "a=x, x=a,right_shoulder=left_trigger,left_trigger=right_shoulder,b=nothing,y"));
++    CHECK(read(Buttons(rex::hid::kPadX | rex::hid::kPadDPadUp)).buttons ==
++          (rex::hid::kPadA | rex::hid::kPadDPadUp));
++    CHECK(read(Buttons(rex::hid::kPadA | rex::hid::kPadB | rex::hid::kPadY)).buttons ==
++          (rex::hid::kPadX | rex::hid::kPadB | rex::hid::kPadY));
++    auto swapped = read(Buttons(rex::hid::kPadRightShoulder));
++    CHECK(swapped.buttons == 0);
++    CHECK(swapped.left_trigger == 0xFF);
++    rex::hid::PadState trigger;
++    trigger.left_trigger = 200;
++    trigger.right_trigger = 77;
++    swapped = read(trigger);
++    CHECK(swapped.buttons == rex::hid::kPadRightShoulder);
++    CHECK(swapped.left_trigger == 0);
++    CHECK(swapped.right_trigger == 77);
++
++    REQUIRE(input.TakePadPresses(0).has_value());
++    g_fake[0].states[1] = {};
++    g_fake[0].presses[1] = rex::hid::kPadX;
++    CHECK(*input.TakePadPresses(0) == rex::hid::kPadA);
++
++    REQUIRE(input.GetSettings().pad_remap.Set(""));
++    CHECK(read(Buttons(rex::hid::kPadX)).buttons == rex::hid::kPadX);
++  });
++}
++
++REX_TEST_CASE("the stick deadzone is the same in every direction", "[hid]") {
++  Run("fake_a", [](rex::hid::IInputSystem& input) {
++    g_fake[0].devices = {MakePad(1, 0)};
++    REQUIRE(input.GetSettings().left_stick_deadzone.Set(0.2));
++    const auto read = [&](rex::i16 x, rex::i16 y) {
++      g_fake[0].states[1].thumb_lx = x;
++      g_fake[0].states[1].thumb_ly = y;
++      return input.GetState(0)->state;
++    };
++    for (const auto& [x, y] : {std::pair{3000, 0}, std::pair{-3000, 0}, std::pair{0, 3000},
++                               std::pair{0, -3000}, std::pair{-4000, 4000}}) {
++      const auto state = read(static_cast<rex::i16>(x), static_cast<rex::i16>(y));
++      CHECK(state.thumb_lx == 0);
++      CHECK(state.thumb_ly == 0);
++    }
++    const auto state = read(-20000, 1000);
++    CHECK(state.thumb_lx == -20000);
++    CHECK(state.thumb_ly == 1000);
++  });
++}
++
+ REX_TEST_CASE("an unfocused window keeps the controller and drops the keyboard", "[hid]") {
+   rex::test_ui::UIApp app;
+   app.input_drivers = "fake_a";
+-- 
+2.56.0.windows.2
+
