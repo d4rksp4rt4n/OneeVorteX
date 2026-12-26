@@ -24,17 +24,20 @@ class Controls
         "dpad_up", "dpad_down", "dpad_left", "dpad_right"
     };
     public const int PadCount = 12;
+    // Pairs of them that one key presses together, for the special attacks: X + A and Y + B. In the file
+    // the key is on both; here it is on its own, after the inputs.
+    static readonly int[][] Pairs = { new[] { 0, 3 }, new[] { 1, 2 } };
 
     public static readonly string[] MouseLayout =
     {
-        "LMB", "E", "F", "Space", "RMB", "MMB,R", "WheelUp,WheelDown,Q", "Shift", "Return,Escape", "Tab", "C", "V",
-        "W", "S", "A", "D", "I", "K", "J", "L", "Up", "Down", "Left", "Right"
+        "LMB", "E", "F", "Space", "RMB", "MMB,R", "WheelUp,WheelDown,Q", "Shift", "Return,Escape", "Tab", "Z", "V",
+        "W", "S", "A", "D", "I", "K", "J", "L", "Up", "Down", "Left", "Right", "X", "C"
     };
-    // The SDK's own, used when the file names none.
+    // The SDK's own, used when the file names none, and two keys it leaves free for the pairs.
     public static readonly string[] KeyLayout =
     {
         "L", "P", "Quote,Backspace", "Semicolon,Space", "3", "1", "Q,I", "E,O", "X,Return", "Z,Tab", "F", "K",
-        "W", "S", "A", "D", "Up", "Down", "Left", "Right", "Shift+Up", "Shift+Down", "Shift+Left", "Shift+Right"
+        "W", "S", "A", "D", "Up", "Down", "Left", "Right", "Shift+Up", "Shift+Down", "Shift+Left", "Shift+Right", "C", "V"
     };
 
     public string[] Keys = (string[])MouseLayout.Clone();
@@ -46,7 +49,15 @@ class Controls
     public void Load(Func<string, string> get, bool keyboard)
     {
         bool set = keyboard || get("onechanbara.mouse_camera") != null || Inputs.Any(n => get("hid.keybind_" + n) != null);
-        Keys = Inputs.Select((n, i) => (set ? get("hid.keybind_" + n) ?? KeyLayout[i] : MouseLayout[i]).Replace(" ", "")).ToArray();
+        Keys = (string[])MouseLayout.Clone();
+        if (set)
+        {
+            var keys = Inputs.Select((n, i) => (get("hid.keybind_" + n) ?? KeyLayout[i]).Replace(" ", "").Split(',')).ToArray();
+            var both = Pairs.Select(p => keys[p[0]].Intersect(keys[p[1]]).Where(k => k.Length > 0).ToArray()).ToArray();
+            for (int p = 0; p < Pairs.Length; p++)
+                foreach (int i in Pairs[p]) keys[i] = keys[i].Except(both[p]).ToArray();
+            Keys = keys.Concat(both).Select(k => string.Join(",", k)).ToArray();
+        }
         Mouse = set ? get("onechanbara.mouse_camera") == "true" : true;
         int speed;
         MouseSpeed = int.TryParse(get("onechanbara.mouse_sensitivity"), out speed) ? Math.Max(10, Math.Min(400, speed)) : 100;
@@ -67,7 +78,11 @@ class Controls
 
     public void Save(Action<string, string> set)
     {
-        for (int i = 0; i < Inputs.Length; i++) set("hid.keybind_" + Inputs[i], "'" + Keys[i] + "'");
+        for (int i = 0; i < Inputs.Length; i++)
+        {
+            var keys = new[] { Keys[i] }.Concat(Keys.Skip(Inputs.Length).Where((k, p) => Pairs[p].Contains(i)));
+            set("hid.keybind_" + Inputs[i], "'" + string.Join(",", keys.Where(k => k.Length > 0)) + "'");
+        }
         set("onechanbara.mouse_camera", Mouse ? "true" : "false");
         set("onechanbara.mouse_sensitivity", MouseSpeed.ToString());
         set("hid.left_stick_deadzone", (LeftDead / 100.0).ToString("0.0#", CultureInfo.InvariantCulture));
@@ -176,12 +191,13 @@ class Controls
 
 partial class SetupWindow
 {
-    // What each input does, in the order of Controls.Inputs.
+    // What each input does, in the order of Controls.Inputs, then the pairs.
     static readonly string[] Actions =
     {
         "Attack", "Kick", "Special", "Evade", "Lock on", "Reload, clean", "Change weapon", "Right trigger",
         "Pause", "Items", "L stick press", "R stick press", "Forward", "Back", "Left", "Right",
-        "Camera up", "Camera down", "Camera left", "Camera right", "D-pad up", "Status (D-pad)", "Map (D-pad)", "D-pad right"
+        "Camera up", "Camera down", "Camera left", "Camera right", "D-pad up", "Status (D-pad)", "Map (D-pad)", "D-pad right",
+        "Special attack 1", "Special attack 2"
     };
 
     int listening = -1;   // the input waiting for its new key or button
@@ -315,6 +331,7 @@ partial class SetupWindow
             : "The keyboard and mouse are off. Pick a layout, or turn on Use them to play.";
 
         Rows("Keys0", "FIGHT", 0, 8);
+        if (!pad) Rows("Keys0", null, 24, 26);
         if (pad) { Get<StackPanel>("Keys1").Children.Clear(); Rows("Keys2", "OTHER BUTTONS", 8, 12); }
         else { Rows("Keys1", "MOVE, CAMERA, D-PAD", 12, 24); Rows("Keys2", "OTHER", 8, 12); }
     }
@@ -324,8 +341,8 @@ partial class SetupWindow
         var c = setup.Options.Controls;
         bool pad = ForPad;
         var list = Get<StackPanel>(panel);
-        list.Children.Clear();
-        list.Children.Add(new TextBlock { Text = title, Style = (Style)w.FindResource("Section"), Margin = new Thickness(0, 0, 0, 5) });
+        if (title != null) list.Children.Clear();
+        if (title != null) list.Children.Add(new TextBlock { Text = title, Style = (Style)w.FindResource("Section"), Margin = new Thickness(0, 0, 0, 5) });
         for (int i = from; i < to; i++)
         {
             int input = i;
@@ -338,8 +355,9 @@ partial class SetupWindow
             row.Children.Add(key);
             var label = new TextBlock { Text = Actions[i], VerticalAlignment = VerticalAlignment.Center };
             // The game's own prompts show the controller's buttons, so name them for the keyboard too.
-            if (i < 8 && Actions[i] != "Right trigger")
-                label.Inlines.Add(new System.Windows.Documents.Run("  " + Controls.Buttons[i]) { Foreground = Brush("#968E9E"), FontSize = 11 });
+            string prompt = i == 24 ? "X + A" : i == 25 ? "Y + B" : i < 8 && Actions[i] != "Right trigger" ? Controls.Buttons[i] : null;
+            if (prompt != null)
+                label.Inlines.Add(new System.Windows.Documents.Run("  " + prompt) { Foreground = Brush("#968E9E"), FontSize = 11 });
             row.Children.Add(label);
             list.Children.Add(row);
             if (i == focused) key.Focus();

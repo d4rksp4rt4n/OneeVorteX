@@ -173,17 +173,17 @@
     },
     {
       "id": "keyboard", "label": "Keyboard and mouse", "group": "Controls",
-      "help": "Mouse and keyboard: left click attacks, right click locks on, the wheel changes weapon. To change single keys, use the Controls tab of OneeVorteXSetup.exe.",
+      "help": "Mouse and keyboard: left click attacks, right click locks on, the wheel changes weapon, X and C do the special attacks. To change single keys, use the Controls tab of OneeVorteXSetup.exe.",
       "choices": [
         { "label": "Off", "set": { "hid/mnk_mode": "false" } },
         {
           "label": "Mouse and keyboard",
           "set": {
-            "hid/mnk_mode": "true", "onechanbara/mouse_camera": "true", "hid/keybind_x": "'LMB'",
-            "hid/keybind_y": "'E'", "hid/keybind_b": "'F'", "hid/keybind_a": "'Space'",
+            "hid/mnk_mode": "true", "onechanbara/mouse_camera": "true", "hid/keybind_x": "'LMB,X'",
+            "hid/keybind_y": "'E,C'", "hid/keybind_b": "'F,C'", "hid/keybind_a": "'Space,X'",
             "hid/keybind_right_shoulder": "'RMB'", "hid/keybind_left_shoulder": "'MMB,R'",
             "hid/keybind_left_trigger": "'WheelUp,WheelDown,Q'", "hid/keybind_right_trigger": "'Shift'",
-            "hid/keybind_start": "'Return,Escape'", "hid/keybind_back": "'Tab'", "hid/keybind_lstick_press": "'C'",
+            "hid/keybind_start": "'Return,Escape'", "hid/keybind_back": "'Tab'", "hid/keybind_lstick_press": "'Z'",
             "hid/keybind_rstick_press": "'V'", "hid/keybind_lstick_up": "'W'", "hid/keybind_lstick_down": "'S'",
             "hid/keybind_lstick_left": "'A'", "hid/keybind_lstick_right": "'D'", "hid/keybind_rstick_up": "'I'",
             "hid/keybind_rstick_down": "'K'", "hid/keybind_rstick_left": "'J'", "hid/keybind_rstick_right": "'L'",
@@ -194,8 +194,8 @@
         {
           "label": "Keyboard only",
           "set": {
-            "hid/mnk_mode": "true", "onechanbara/mouse_camera": "false", "hid/keybind_x": "'L'",
-            "hid/keybind_y": "'P'", "hid/keybind_b": "'Quote,Backspace'", "hid/keybind_a": "'Semicolon,Space'",
+            "hid/mnk_mode": "true", "onechanbara/mouse_camera": "false", "hid/keybind_x": "'L,C'",
+            "hid/keybind_y": "'P,V'", "hid/keybind_b": "'Quote,Backspace,V'", "hid/keybind_a": "'Semicolon,Space,C'",
             "hid/keybind_right_shoulder": "'3'", "hid/keybind_left_shoulder": "'1'",
             "hid/keybind_left_trigger": "'Q,I'", "hid/keybind_right_trigger": "'E,O'",
             "hid/keybind_start": "'X,Return'", "hid/keybind_back": "'Z,Tab'", "hid/keybind_lstick_press": "'F'",

@@ -196,6 +196,8 @@ these layouts or your own:
 | Kick | Y | E | P |
 | Special | B | F | Backspace or `'` |
 | Evade | A | Space | Space or `;` |
+| Special attack 1 | X + A | X | C |
+| Special attack 2 | Y + B | C | V |
 | Lock on | RB | Right click | 3 |
 | Reload, clean the sword | LB | Middle click or R | 1 |
 | Change weapon | LT | Mouse wheel or Q | Q or I |
@@ -203,13 +205,13 @@ these layouts or your own:
 | Pause | Start | Enter or Esc | Enter or X |
 | Items | Back | Tab | Tab or Z |
 | Status / Map | D-pad down / left | Arrow keys | Shift + arrow keys |
-| Stick clicks | | C / V | F / K |
+| Stick clicks | | Z / V | F / K |
 
 The game's **Options** menu has the switches for vibration and a reversed camera; the mouse follows the
 reversed camera too.
 
 By hand, these are the `keybind_*` lines under `[hid]` in `onechanbara.toml` (`keybind_x = "LMB"`, several
-keys separated by commas), `pad_remap` for the controller (`"a=x,x=a"` swaps A and X), and
+keys separated by commas; a key on two buttons presses both, as for the special attacks), `pad_remap` for the controller (`"a=x,x=a"` swaps A and X), and
 `left_stick_deadzone` and `right_stick_deadzone` (0 to 0.5). `mouse_camera` and `mouse_sensitivity` are
 under `[onechanbara]`.
 
@@ -251,9 +253,9 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `onechanbara.camera_speed` changes how fast the right stick turns the camera.
   - `onechanbara.mouse_camera` turns and tilts the camera by as much as the mouse moves, and `onechanbara.mouse_sensitivity` sets how much.
   - `onechanbara.wide_camera_range` raises and lowers the camera's height limits, and moves it in as it is lowered, and tilts it as fast as it turns.
+  - `onechanbara.camera_pull_in` moves the camera in to where no wall is in between, where the game cancels the turn or swings the camera away.
   - Fills the open top of the sky in chapter 11 and at the start of chapter 12 with cloud grey instead of black.
   - Fixes frame-timing issues caused by Windows timer wake-up latency, maintaining consistent 60 FPS pacing.
-  - `onechanbara.camera_pull_in` moves the camera in to where no wall is in between, where the game cancels the turn or swings the camera away.
 
 - **`patches/`**: Contains patches to the ReXGlue SDK:
   - `0001` adds `gpu.xenos.generate_missing_mips`, which generates missing mipmaps for the game's DXT textures, reducing shimmering and visual noise on distant surfaces.
