@@ -167,11 +167,22 @@ The options are on the **Settings** tab; resolution, fullscreen and VSync are on
 | Closer camera near walls | In tight places the camera moves closer to the character, so it can still turn all the way around. |
 | Proportional text | Spaces letters by their width; off keeps the console's even spacing. |
 | VSync, Fullscreen | |
+| Monitor | The one the game opens on. Shown when there is more than one. |
+| Mute in the background | No sound while another window is in front. |
 | Game launcher at startup | Off: `onechanbara.exe` starts the game directly. Hold **Shift** while starting it, or run it with `--launcher`, to see the launcher again. |
 
 Press **PLAY**. The options are saved to `onechanbara.toml` next to the game when you press Play or
 finish the setup. **Open the game launcher** opens the game's own launcher with the same options. **Desktop shortcut**
 puts an OneeVorteX icon on your desktop that starts the game.
+
+### Save backups
+
+Each time the game starts, it copies your saves and achievements to `user\backups`, next to
+`onechanbara.exe`, in a folder named after the date and time. It does so only when they changed since the
+last copy, and keeps the last ten. **Save backups** on the setup's **Home** tab opens that folder.
+
+To go back to one, close the game and copy what's inside its folder into `user`, replacing the files there.
+To keep one for good, rename its folder.
 
 ### Updates
 
@@ -246,6 +257,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
 
 - **`onechanbara_manifest.toml`**: Configures the game's `setjmp`/`longjmp` behavior, allowing libjpeg's error-handling path to work correctly during startup.
 
+- **`src/save_backup.cpp`**: Copies the saves as the game starts (see *Save backups*).
 - **`src/onechanbara_hooks.cpp`**: Contains game-specific runtime hooks and fixes:
   - Removes a no-op timer APC that accumulates during movies in ReXGlue 0.13.1.
   - Guards against a movie-skip race condition.

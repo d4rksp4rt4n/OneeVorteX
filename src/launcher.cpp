@@ -400,7 +400,8 @@ void ApplyTheme(ImGuiStyle& st, float scale) {
 
 class LauncherDialog final : public rex::ui::DialogBase {
  public:
-  LauncherDialog() : settings_(rex::GetSettingsRegistry()) {
+  explicit LauncherDialog(rex::ui::IUISystem& ui)
+      : settings_(rex::GetSettingsRegistry()), ui_(ui) {
     factory_ = REX_INTERFACE(rex::filesystem::IFileSystemFactory);
     content_dir_ = REX_PATHS().user_root.Get() / "0000000000000000" / "445007EA" / "00000002";
     game_root_ = fs::path(std::u8string_view(reinterpret_cast<const char8_t*>(
@@ -431,6 +432,8 @@ class LauncherDialog final : public rex::ui::DialogBase {
     }
     vsync_ = Text("gpu.vsync") == "true";
     fullscreen_ = Text("ui.fullscreen") == "true";
+    monitor_ = std::atoi(Text("ui.monitor").c_str());
+    quiet_ = Text("apu.mute_unfocused") == "true";
     spacing_ = Text("onechanbara.proportional_text") != "false";
     dof_ = Text("onechanbara.depth_of_field") != "false";
     fov_ = std::clamp(std::atoi(Text("onechanbara.fov_scale").c_str()), 50, 150);
@@ -693,7 +696,11 @@ class LauncherDialog final : public rex::ui::DialogBase {
     ImGui::TableNextColumn();
     Section("DISPLAY AND INPUT");
     ImGui::Checkbox("Fullscreen", &fullscreen_);
+    ImGui::SameLine(150 * s_);
     ImGui::Checkbox("VSync", &vsync_);
+    DrawMonitor();
+    ImGui::Checkbox("Mute in the background", &quiet_);
+    ImGui::SetItemTooltip("No sound while another window is in front.");
     ImGui::Checkbox("Proportional text spacing", &spacing_);
     ImGui::SetItemTooltip("Spaces letters by their width; off keeps the console's even spacing.");
     ImGui::SetNextItemWidth(150 * s_);
@@ -714,6 +721,25 @@ class LauncherDialog final : public rex::ui::DialogBase {
     ImGui::Checkbox("Show this launcher at startup", &show_launcher_);
     ImGui::SetItemTooltip("Off: the game starts directly. Hold Shift while starting it to see this again.");
     ImGui::EndTable();
+  }
+
+  // Only with more than one monitor, or when the one chosen before is not connected: it stays chosen.
+  void DrawMonitor() {
+    const auto displays = ui_.GetDisplays();
+    if (displays.size() < 2 && monitor_ <= int(displays.size())) return;
+    auto label = [](const rex::ui::Monitor& d) {
+      return std::format("{}: {} ({} x {})", d.index, d.name, d.width, d.height);
+    };
+    std::string current = std::format("{}: not connected", monitor_);
+    for (const auto& d : displays)
+      if (d.index == std::max(monitor_, 1)) current = label(d);
+    ImGui::SetNextItemWidth(230 * s_);
+    if (ImGui::BeginCombo("Monitor", current.c_str())) {
+      for (const auto& d : displays)
+        if (ImGui::Selectable(label(d).c_str(), d.index == std::max(monitor_, 1)))
+          monitor_ = d.index;
+      ImGui::EndCombo();
+    }
   }
 
   void DrawFooter(bool busy) {
@@ -828,6 +854,8 @@ class LauncherDialog final : public rex::ui::DialogBase {
         !Set("gpu.xenos.swap_post_effect", aa_ == 1 ? "fxaa" : aa_ == 2 ? "fxaa_extreme" : "none") ||
         !Set("gpu.vsync", vsync_ ? "true" : "false") ||
         !Set("ui.fullscreen", fullscreen_ ? "true" : "false") ||
+        !Set("ui.monitor", std::to_string(monitor_)) ||
+        !Set("apu.mute_unfocused", quiet_ ? "true" : "false") ||
         !Set("onechanbara.proportional_text", spacing_ ? "true" : "false") ||
         !Set("onechanbara.depth_of_field", dof_ ? "true" : "false") ||
         !Set("onechanbara.fov_scale", std::to_string(fov_)) ||
@@ -847,6 +875,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
   }
 
   rex::SettingsRegistry& settings_;
+  rex::ui::IUISystem& ui_;
   rex::filesystem::IFileSystemFactory* factory_ = nullptr;
   fs::path content_dir_, game_root_, install_dest_;
   bool game_ready_ = false;
@@ -854,9 +883,9 @@ class LauncherDialog final : public rex::ui::DialogBase {
   std::vector<Package> packages_;
   Job game_job_, dlc_job_;
   int scale_ = 2, aniso_ = 5, upscale_ = 0, aa_ = 0, fsr_sharpness_ = 90, cas_sharpness_ = 0,
-      fov_ = 100, camera_speed_ = 100;
+      fov_ = 100, camera_speed_ = 100, monitor_ = 0;
   bool mips_ = true, vsync_ = true, fullscreen_ = true, spacing_ = true, dof_ = true,
-       wide_camera_ = false, pull_in_ = true, keyboard_ = false, apart_ = false,
+       wide_camera_ = false, pull_in_ = true, keyboard_ = false, apart_ = false, quiet_ = false,
        show_launcher_ = true;
   std::string error_;
   std::shared_ptr<std::atomic<bool>> update_available_ = CheckForUpdate();
@@ -871,7 +900,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
 }  // namespace
 
 bool RunLauncher(rex::app::TitleApp& app) {
-  LauncherDialog dialog;
+  LauncherDialog dialog(app.GetUI());
   {
     auto shown = app.GetUI().AddDialog(dialog);
     while (!dialog.choice && app.RunFrame()) {

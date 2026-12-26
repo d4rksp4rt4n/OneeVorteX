@@ -60,6 +60,24 @@
       "defaults": { "ui/fullscreen": "true" }
     },
     {
+      "id": "monitor", "label": "Monitor", "group": "Display",
+      "help": "The one the game opens on. If it isn't connected, the game opens on the main one.",
+      "choices": [
+        { "label": "Main", "set": { "ui/monitor": "0" } },
+        { "label": "Second", "set": { "ui/monitor": "2" } },
+        { "label": "Third", "set": { "ui/monitor": "3" } }
+      ],
+      "defaults": { "ui/monitor": "0" }
+    },
+    {
+      "id": "mute", "label": "Mute in the background", "group": "Display",
+      "choices": [
+        { "label": "On", "set": { "apu/mute_unfocused": "true" } },
+        { "label": "Off", "set": { "apu/mute_unfocused": "false" } }
+      ],
+      "defaults": { "apu/mute_unfocused": "false" }
+    },
+    {
       "id": "vsync", "label": "VSync", "group": "Display",
       "choices": [
         { "label": "On", "set": { "gpu/vsync": "true" } },

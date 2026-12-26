@@ -37,6 +37,8 @@ class Options
     public int FsrSharp = 90, CasSharp;  // percent, each upscaler keeps its own
     public int Aa;                   // 0 off, 1 FXAA, 2 FXAA extreme
     public int Fov = 100, CameraSpeed = 100;  // percent
+    public int Monitor;              // 0 or 1 the main one, then the others in Windows' order
+    public bool MuteBack;            // no sound while another window is in front
     public bool Mips = true, Vsync = true, Fullscreen = true, Spacing = true, Keyboard, Coop, Dof = true, Launcher = true, WideCamera, PullIn = true;
     public Controls Controls = new Controls();
 }
@@ -593,6 +595,8 @@ class Setup
         o.Aa = fxaa == "fxaa" ? 1 : fxaa == "fxaa_extreme" ? 2 : 0;
         o.Vsync = Get(lines, "gpu", "vsync") != "false";
         o.Fullscreen = Get(lines, "ui", "fullscreen") != "false";
+        o.Monitor = int.TryParse(Get(lines, "ui", "monitor"), out v) ? Math.Max(0, Math.Min(16, v)) : 0;
+        o.MuteBack = Get(lines, "apu", "mute_unfocused") == "true";
         o.Spacing = Get(lines, "onechanbara", "proportional_text") != "false";
         o.Keyboard = Get(lines, "hid", "mnk_mode") == "true";
         o.Coop = Get(lines, "hid", "mnk_own_user") == "true";
@@ -631,6 +635,8 @@ class Setup
             Set(lines, "gpu.xenos", "present_cas_sharpness", o.CasSharp.ToString());
             Set(lines, "gpu.xenos", "swap_post_effect", "'" + new[] { "none", "fxaa", "fxaa_extreme" }[o.Aa] + "'");
             Set(lines, "ui", "fullscreen", o.Fullscreen ? "true" : "false");
+            Set(lines, "ui", "monitor", o.Monitor.ToString());
+            Set(lines, "apu", "mute_unfocused", o.MuteBack ? "true" : "false");
             Set(lines, "onechanbara", "proportional_text", o.Spacing ? "true" : "false");
             Set(lines, "hid", "mnk_mode", o.Keyboard ? "true" : "false");
             Set(lines, "hid", "mnk_own_user", o.Coop ? "true" : "false");
@@ -701,6 +707,13 @@ class Setup
         string error = SaveOptions();
         if (error != null) { Log(error); return; }
         Launch("--play");
+    }
+    // The copies of the saves the game makes as it starts (src/save_backup.cpp).
+    public void OpenBackups()
+    {
+        string folder = Path.Combine(Path.GetDirectoryName(GameExe), @"user\backups");
+        try { Directory.CreateDirectory(folder); Process.Start(folder); }
+        catch (Exception e) { Log("Couldn't open " + folder + ": " + e.Message); }
     }
     // OneeVorteX.lnk on the desktop: the game with its launcher, with the game's icon.
     public void MakeShortcut()

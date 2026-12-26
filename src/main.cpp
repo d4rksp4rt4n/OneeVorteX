@@ -14,6 +14,7 @@
 #include <rex/kernel/title_runtime.h>
 #include <rex/logging/log_category.h>
 #include <rex/xam/achievement_manager.h>
+#include <rex/path_settings.h>
 #include <rex/platform.h>
 #include <rex/settings_registry.h>
 #if REX_PLATFORM_WIN32
@@ -23,6 +24,7 @@
 #include "generated/default/onechanbara_init.h"
 #include "launcher.h"
 #include "port_settings.h"
+#include "save_backup.h"
 
 class OnechanbaraApp : public rex::app::TitleApp {
  public:
@@ -135,6 +137,8 @@ int OnechanbaraMain(OnechanbaraApp& app, const rex::CLIArgList& args) {
 #endif
     show |= app.force_launcher;
     if (!show || onechanbara::RunLauncher(app)) {
+      if (auto done = onechanbara::BackUpSaves(REX_PATHS().user_root.Get()); !done.empty())
+        REXLOG_INFO("{}", done);
       if (app.LaunchTitle()) app.Run();
     } else if (!rex::app::IsShutdownRequested()) {
       rex::app::RequestShutdown(0);

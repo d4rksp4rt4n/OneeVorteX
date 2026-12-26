@@ -4,6 +4,7 @@
 // is in OneeVorteXSetup.cs.
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -204,6 +205,7 @@ partial class SetupWindow
         Btn("Rebuild").Click += delegate { Build(); };
         Btn("Launcher").Click += delegate { setup.Launch("--launcher"); };
         Btn("Shortcut").Click += delegate { setup.MakeShortcut(); };
+        Btn("Backups").Click += delegate { setup.OpenBackups(); };
         Btn("Change").Click += delegate { changingFolder = true; Refresh(); };
         Btn("Retry").Click += delegate { failed = false; changingFolder = true; Refresh(); };
         Btn("ShowLog").Click += delegate { Open("Log"); };
@@ -437,10 +439,44 @@ partial class SetupWindow
         Get<Slider>("Filter").Value = o.Filter;
         Get<Slider>("Fov").Value = o.Fov;
         Get<Slider>("Speed").Value = o.CameraSpeed;
-        Turn("Full", o.Fullscreen); Turn("Vsync", o.Vsync); Turn("Mips", o.Mips); Turn("Dof", o.Dof);
+        ShowMonitors(o.Monitor);
+        Turn("Mute", o.MuteBack); Turn("Full", o.Fullscreen); Turn("Vsync", o.Vsync); Turn("Mips", o.Mips); Turn("Dof", o.Dof);
         Turn("Spacing", o.Spacing); Turn("Wide", o.WideCamera); Turn("PullIn", o.PullIn); Turn("Keyboard", o.Keyboard); Turn("Coop", o.Coop); Turn("GameLauncher", o.Launcher);
         ShowControls();
     }
+
+    // The choice shows with more than one monitor, or when the one chosen before isn't connected: it stays chosen.
+    void ShowMonitors(int chosen)
+    {
+        var sizes = Monitors();
+        var row = Get<Panel>("Monitors");
+        row.Children.Clear();
+        for (int i = 0; i < Math.Max(sizes.Count, chosen); i++)
+            row.Children.Add(new RadioButton
+            {
+                Style = (Style)w.FindResource("Seg"), GroupName = "monitor", IsChecked = i == Math.Max(chosen, 1) - 1,
+                Content = i == 0 ? "Main" : (i + 1).ToString(), ToolTip = i < sizes.Count ? sizes[i] : "Not connected"
+            });
+        Visible("MonitorRow", row.Children.Count > 1);
+    }
+    // The size of each monitor, in the order the game counts them (SDL's): the main one, then as Windows lists them.
+    internal static Func<List<string>> Monitors = delegate
+    {
+        var main = new List<string>(); var others = new List<string>();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr monitor, IntPtr dc, IntPtr area, IntPtr data) =>
+        {
+            var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
+            if (GetMonitorInfo(monitor, ref info))
+                ((info.Flags & 1) != 0 ? main : others).Add((info.Right - info.Left) + " x " + (info.Bottom - info.Top));
+            return true;
+        }, IntPtr.Zero);
+        return main.Concat(others).ToList();
+    };
+    delegate bool MonitorFound(IntPtr monitor, IntPtr dc, IntPtr area, IntPtr data);
+    [StructLayout(LayoutKind.Sequential)]
+    struct MonitorInfo { public int Size, Left, Top, Right, Bottom, WorkLeft, WorkTop, WorkRight, WorkBottom, Flags; }
+    [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorFound found, IntPtr data);
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
 
     void CollectOptions()
     {
@@ -451,7 +487,9 @@ partial class SetupWindow
         o.Filter = (int)Math.Round(Get<Slider>("Filter").Value);
         o.Fov = (int)Math.Round(Get<Slider>("Fov").Value);
         o.CameraSpeed = (int)Math.Round(Get<Slider>("Speed").Value);
-        o.Fullscreen = On("Full"); o.Vsync = On("Vsync"); o.Mips = On("Mips"); o.Dof = On("Dof");
+        int monitor = Get<Panel>("Monitors").Children.OfType<RadioButton>().ToList().FindIndex(b => b.IsChecked == true) + 1;
+        if (monitor > 1 || o.Monitor > 1) o.Monitor = monitor;
+        o.MuteBack = On("Mute"); o.Fullscreen = On("Full"); o.Vsync = On("Vsync"); o.Mips = On("Mips"); o.Dof = On("Dof");
         o.Spacing = On("Spacing"); o.WideCamera = On("Wide"); o.PullIn = On("PullIn"); o.Keyboard = On("Keyboard"); o.Coop = On("Coop"); o.Launcher = On("GameLauncher");
     }
 
