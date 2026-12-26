@@ -286,6 +286,20 @@ REX_MIDASM_AT(TimerDropNopApc, 0x8265654C, before, r5);
 REX_MIDASM_BRANCH(MovieStopNullGuard, (u32 player)) { return player == 0; }
 REX_MIDASM_AT(MovieStopNullGuard, 0x8262FEB0, before, 0x8262FEB4, r3);
 
+// Black screen at the start of a movie: sub_82630BB8 takes the graphics lock and then the lock of the
+// loading screen's thread, which holds its own lock while it draws and takes the graphics lock for
+// that (sub_82621908). When the movie started between those two, both waited forever. Take the
+// loading screen's lock first here too; it is recursive, and the thread can't draw during the movie
+// anyway. No other function of the game takes these in the wrong order.
+REX_MIDASM_HOOK(MovieLockFirst, (PPCContext& c, u8* r13_host)) {
+  sub_82621A98(c, r13_host - c.r13.u32);
+}
+REX_MIDASM_AT(MovieLockFirst, 0x82630BE4, before, ctx, r13);
+REX_MIDASM_HOOK(MovieUnlock, (PPCContext& c, u8* r13_host)) {
+  sub_82621AA8(c, r13_host - c.r13.u32);
+}
+REX_MIDASM_AT(MovieUnlock, 0x82630DB4, before, ctx, r13);
+
 // QUIT on the mode select menu (sub_82377628 input, sub_82377C38 update, sub_82378048 draw; the
 // screen object is r31). The menu has eight rows, STORY to OPTIONS, each a 512x64 cell of the word
 // textures 11 (silver) and 12 (orange, selected), drawn at y = 80 + 72 * row in 720p space; the

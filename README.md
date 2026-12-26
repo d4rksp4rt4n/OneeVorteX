@@ -226,6 +226,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
 - **`src/onechanbara_hooks.cpp`**: Contains game-specific runtime hooks and fixes:
   - Removes a no-op timer APC that accumulates during movies in ReXGlue 0.13.1.
   - Guards against a movie-skip race condition.
+  - Fixes a deadlock between the main and loading screen threads that could leave a black screen when a movie started.
   - Skips the original Xbox 360 storage-device selection screen.
   - Optimizes DLC scanning to avoid unnecessary repeated checks and loading screens.
   - Adds a QUIT option to the main menu, allowing the game to exit normally, and centres the menu.
