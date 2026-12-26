@@ -438,7 +438,7 @@ partial class SetupWindow
         Get<Slider>("Fov").Value = o.Fov;
         Get<Slider>("Speed").Value = o.CameraSpeed;
         Turn("Full", o.Fullscreen); Turn("Vsync", o.Vsync); Turn("Mips", o.Mips); Turn("Dof", o.Dof);
-        Turn("Spacing", o.Spacing); Turn("Wide", o.WideCamera); Turn("PullIn", o.PullIn); Turn("Keyboard", o.Keyboard); Turn("GameLauncher", o.Launcher);
+        Turn("Spacing", o.Spacing); Turn("Wide", o.WideCamera); Turn("PullIn", o.PullIn); Turn("Keyboard", o.Keyboard); Turn("Coop", o.Coop); Turn("GameLauncher", o.Launcher);
         ShowControls();
     }
 
@@ -452,7 +452,7 @@ partial class SetupWindow
         o.Fov = (int)Math.Round(Get<Slider>("Fov").Value);
         o.CameraSpeed = (int)Math.Round(Get<Slider>("Speed").Value);
         o.Fullscreen = On("Full"); o.Vsync = On("Vsync"); o.Mips = On("Mips"); o.Dof = On("Dof");
-        o.Spacing = On("Spacing"); o.WideCamera = On("Wide"); o.PullIn = On("PullIn"); o.Keyboard = On("Keyboard"); o.Launcher = On("GameLauncher");
+        o.Spacing = On("Spacing"); o.WideCamera = On("Wide"); o.PullIn = On("PullIn"); o.Keyboard = On("Keyboard"); o.Coop = On("Coop"); o.Launcher = On("GameLauncher");
     }
 
     // ---- DLC ----

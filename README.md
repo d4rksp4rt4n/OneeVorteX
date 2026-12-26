@@ -40,6 +40,7 @@ performance optimizations, and PC-specific quality-of-life features.
 - **Mouse camera:** The mouse turns the camera directly, as in other PC games, with adjustable sensitivity.
 - **Rebinding:** Every key, mouse button and controller button can be changed in the setup's Controls tab,
   including the mouse wheel. Two layouts are ready to use: mouse and keyboard, or keyboard only.
+- **Local co-op:** With two controllers, or with one controller and the keyboard and mouse.
 - **Stick dead zones:** One for each stick, for worn controllers.
 
 ### Performance Improvements
@@ -207,12 +208,17 @@ these layouts or your own:
 | Status / Map | D-pad down / left | Arrow keys | Shift + arrow keys |
 | Stick clicks | | Z / V | F / K |
 
+**Playing co-op.** Two controllers need no setting. To play with the keyboard and one controller, turn on
+**Co-op with a controller**; otherwise both control the same player. The game offers its two-player mode
+when it sees two controllers, or that. Whoever presses Start at the title screen is player 1; the other
+presses Start when the game asks for it. The mouse turns the camera of the keyboard's player.
+
 The game's **Options** menu has the switches for vibration and a reversed camera; the mouse follows the
 reversed camera too.
 
 By hand, these are the `keybind_*` lines under `[hid]` in `onechanbara.toml` (`keybind_x = "LMB"`, several
 keys separated by commas; a key on two buttons presses both, as for the special attacks), `pad_remap` for the controller (`"a=x,x=a"` swaps A and X), and
-`left_stick_deadzone` and `right_stick_deadzone` (0 to 0.5). `mouse_camera` and `mouse_sensitivity` are
+`left_stick_deadzone` and `right_stick_deadzone` (0 to 0.5), and `mnk_own_user` for co-op. `mouse_camera` and `mouse_sensitivity` are
 under `[onechanbara]`.
 
 ### Updating
@@ -254,6 +260,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `onechanbara.mouse_camera` turns and tilts the camera by as much as the mouse moves, and `onechanbara.mouse_sensitivity` sets how much.
   - `onechanbara.wide_camera_range` raises and lowers the camera's height limits, and moves it in as it is lowered, and tilts it as fast as it turns.
   - `onechanbara.camera_pull_in` moves the camera in to where no wall is in between, where the game cancels the turn or swings the camera away.
+  - Loads and saves with the one profile there is, whichever controller player 1 pressed Start on. The game looks for one on that controller, and said to sign in when it was not the first.
   - Fills the open top of the sky in chapter 11 and at the start of chapter 12 with cloud grey instead of black.
   - Fixes frame-timing issues caused by Windows timer wake-up latency, maintaining consistent 60 FPS pacing.
 
@@ -273,6 +280,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `0013` adds `gpu.xenos.tiled_depth_resolve_fix_last_only` (on by default), which makes the `0003` fix save the depth of a frame tile only when it is expected to be the last time in the frame, going by the last 120 frames, instead of up to 11 times. When an effect stops, one frame can use the depth of the previous one.
   - `0014` adds `ui.achievement_toasts` (on by default), so the game can hide ReXGlue's unlock toast while RecompLauncher shows its own.
   - `0015` adds `hid.pad_remap`, which swaps controller buttons, and lets Shift, Ctrl, Alt and the mouse wheel be used as keys. Holding one of the first three no longer stops the other keys. It also makes the stick dead zone work in every direction, and makes a locked pointer report the mouse's motion when it was outside the window at the start.
+  - `0016` adds `hid.mnk_own_user`, which gives the keyboard and mouse a player of their own, with the controllers after it.
 
 - **`config/onechanbara.toml`**: Provides the default PC configuration:
   - 3x internal rendering resolution (2160p).

@@ -439,6 +439,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     pull_in_ = Text("onechanbara.camera_pull_in") != "false";
     show_launcher_ = Text("onechanbara.show_launcher") != "false";
     keyboard_ = Text("hid.mnk_mode") == "true";
+    apart_ = Text("hid.mnk_own_user") == "true";
   }
 
   std::optional<bool> choice;  // true: play, false: quit
@@ -699,11 +700,17 @@ class LauncherDialog final : public rex::ui::DialogBase {
     ImGui::SliderInt("Camera speed", &camera_speed_, 50, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SetItemTooltip("How fast the right stick turns the camera. 100%% is the game's own speed.");
     ImGui::Checkbox("Wider camera range", &wide_camera_);
-    ImGui::Checkbox("Closer camera near walls", &pull_in_);
     ImGui::SetItemTooltip("The camera can go higher, for a view from above, and lower,\n"
                           "moving closer to look up at the character.");
+    ImGui::Checkbox("Closer camera near walls", &pull_in_);
+    ImGui::SetItemTooltip("So it can still turn in tight places. From high up it keeps its distance.");
     ImGui::Checkbox("Keyboard and mouse", &keyboard_);
     ImGui::SetItemTooltip("Plays with them too. The Controls tab of OneeVorteXSetup.exe changes the keys.");
+    ImGui::BeginDisabled(!keyboard_);
+    ImGui::Checkbox("Co-op with keyboard and controller", &apart_);
+    ImGui::SetItemTooltip("They are two players instead of one. The first to press Start is player 1.\n"
+                          "Two controllers are always two players.");
+    ImGui::EndDisabled();
     ImGui::Checkbox("Show this launcher at startup", &show_launcher_);
     ImGui::SetItemTooltip("Off: the game starts directly. Hold Shift while starting it to see this again.");
     ImGui::EndTable();
@@ -828,7 +835,8 @@ class LauncherDialog final : public rex::ui::DialogBase {
         !Set("onechanbara.wide_camera_range", wide_camera_ ? "true" : "false") ||
         !Set("onechanbara.camera_pull_in", pull_in_ ? "true" : "false") ||
         !Set("onechanbara.show_launcher", show_launcher_ ? "true" : "false") ||
-        !Set("hid.mnk_mode", keyboard_ ? "true" : "false") || !SaveConfig())
+        !Set("hid.mnk_mode", keyboard_ ? "true" : "false") ||
+        !Set("hid.mnk_own_user", apart_ ? "true" : "false") || !SaveConfig())
       return;
     if (!settings_.GetRestartPending().empty()) {
       rex::app::RequestRestart({"--play"});
@@ -848,7 +856,8 @@ class LauncherDialog final : public rex::ui::DialogBase {
   int scale_ = 2, aniso_ = 5, upscale_ = 0, aa_ = 0, fsr_sharpness_ = 90, cas_sharpness_ = 0,
       fov_ = 100, camera_speed_ = 100;
   bool mips_ = true, vsync_ = true, fullscreen_ = true, spacing_ = true, dof_ = true,
-       wide_camera_ = false, pull_in_ = true, keyboard_ = false, show_launcher_ = true;
+       wide_camera_ = false, pull_in_ = true, keyboard_ = false, apart_ = false,
+       show_launcher_ = true;
   std::string error_;
   std::shared_ptr<std::atomic<bool>> update_available_ = CheckForUpdate();
   bool setup_searched_ = false;

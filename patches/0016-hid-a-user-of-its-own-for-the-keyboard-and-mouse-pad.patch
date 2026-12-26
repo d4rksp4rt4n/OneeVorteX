@@ -1,0 +1,238 @@
+From dde8d29fb89ea1b1160bdebbc63cbae5ebf8dde1 Mon Sep 17 00:00:00 2001
+From: d4rksp4rt4n <207895001+d4rksp4rt4n@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 01:15:50 -0300
+Subject: [PATCH] hid: a user of its own for the keyboard and mouse pad
+
+Add hid.mnk_own_user. The keyboard and mouse share user 0 with the first
+pad, so one pad and the keyboard are one player to the title. With it on
+they keep user 0 to themselves and the pads start at user 1, for local
+co-op with a single pad.
+---
+ docs/site/pages/devices/input.md        |  2 +
+ docs/site/pages/reference/cvars.md      |  1 +
+ include/rex/hid/input_system.h          |  3 ++
+ src/hid/assignment.cpp                  | 10 +++--
+ src/hid/input_internal.h                |  4 +-
+ src/hid/input_system.cpp                |  3 +-
+ tests/unit/hid/input_harness.h          | 14 +++++--
+ tests/unit/hid/input_system_test.cpp    | 50 +++++++++++++++++++++++++
+ tests/unit/kernel/setting_keys_test.cpp |  1 +
+ 9 files changed, 79 insertions(+), 9 deletions(-)
+
+diff --git a/docs/site/pages/devices/input.md b/docs/site/pages/devices/input.md
+index b26cb2a..c940ac6 100644
+--- a/docs/site/pages/devices/input.md
++++ b/docs/site/pages/devices/input.md
+@@ -41,6 +41,8 @@ The input system assigns users to devices in this order:
+ 
+ A device keeps its user while it stays connected. A fifth device gets no user. With `hid.shared_pads` on, every device goes to user 0. The keyboard and mouse gamepad (the virtual gamepad that the keyboard and mouse control, see [Keyboard and Mouse](#keyboard-and-mouse)) and the idle pad always go to user 0.
+ 
++With `hid.mnk_own_user` on, the keyboard and mouse gamepad does not share user 0: every other device moves up by one user, so one gamepad and the keyboard make two players. `hid.shared_pads` takes precedence.
++
+ When several devices share a user, the input system merges their state:
+ 
+ - The buttons combine, so a button reads pressed when any device presses it.
+diff --git a/docs/site/pages/reference/cvars.md b/docs/site/pages/reference/cvars.md
+index b17d58d..af33d1b 100644
+--- a/docs/site/pages/reference/cvars.md
++++ b/docs/site/pages/reference/cvars.md
+@@ -118,6 +118,7 @@ Every program has these settings. Declared by [`InputSettings`](../devices/input
+ | `hid.mnk_mode` | `bool` | `false` |  | Keyboard and mouse act as a gamepad. |
+ | `hid.mnk_mouse` | `bool` | `false` |  | The mouse moves the right stick. |
+ | `hid.mnk_sensitivity` | `f64` | `1.0` |  | Mouse to stick scale. 0.01 to 100.0. |
++| `hid.mnk_own_user` | `bool` | `false` | init only | The keyboard and mouse gamepad has user 0 to itself, and gamepads start at user 1. |
+ | `hid.mnk_passthrough` | `bool` | `false` |  | Keys reach the game as keystrokes. |
+ | `hid.keybind_a` | `string` | `"Semicolon,Space"` |  | A button. |
+ | `hid.keybind_b` | `string` | `"Quote,Backspace"` |  | B button. |
+diff --git a/include/rex/hid/input_system.h b/include/rex/hid/input_system.h
+index 04edd60..79e227c 100644
+--- a/include/rex/hid/input_system.h
++++ b/include/rex/hid/input_system.h
+@@ -44,6 +44,9 @@ class REX_HID_API InputSettings final : public SettingOwner {
+   REX_SETTING(bool, mnk_mode, false, "Keyboard and mouse act as a pad");
+   REX_SETTING(bool, mnk_mouse, false, "The mouse moves the right stick");
+   REX_SETTING(f64, mnk_sensitivity, 1.0, "Mouse to stick sensitivity", Range{0.01, 100.0});
++  REX_SETTING(bool, mnk_own_user, false,
++              "The keyboard and mouse pad has user 0 to itself, and pads start at user 1",
++              kInitOnly);
+   REX_SETTING(bool, mnk_passthrough, false, "Keys reach the title as keystrokes");
+ };
+ 
+diff --git a/src/hid/assignment.cpp b/src/hid/assignment.cpp
+index 9ed5168..49ba451 100644
+--- a/src/hid/assignment.cpp
++++ b/src/hid/assignment.cpp
+@@ -67,13 +67,17 @@ void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& se
+ }
+ 
+ std::array<std::vector<DeviceKey>, kMaxUsers> AssignUsers(const std::vector<Device>& devices,
+-                                                          bool shared) {
++                                                          bool shared, bool own_keyboard) {
+   std::array<std::vector<DeviceKey>, kMaxUsers> users;
++  // The idle pad doesn't count, and neither does a keyboard that only passes its keys through.
++  const u32 first = own_keyboard && std::ranges::any_of(devices, [](const Device& device) {
++    return device.synthetic && device.counts;
++  });
+   for (const Device& device : devices) {
+     if (shared || device.synthetic) {
+       users[0].push_back(device.key);
+-    } else if (device.ordinal < kMaxUsers) {
+-      users[device.ordinal].push_back(device.key);
++    } else if (device.ordinal < kMaxUsers - first) {
++      users[device.ordinal + first].push_back(device.key);
+     }
+   }
+   return users;
+diff --git a/src/hid/input_internal.h b/src/hid/input_internal.h
+index df9a3bb..e8bbcaf 100644
+--- a/src/hid/input_internal.h
++++ b/src/hid/input_internal.h
+@@ -134,10 +134,12 @@ void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& se
+  * Assigns devices to users.
+  *
+  * @param shared True when every device feeds user 0.
++ * @param own_keyboard True when a keyboard and mouse pad keeps user 0 to itself, which moves the
++ * other pads up by one user.
+  * @return The devices of each user in list order. Devices without an ordinal go to user 0.
+  */
+ std::array<std::vector<DeviceKey>, kMaxUsers> AssignUsers(const std::vector<Device>& devices,
+-                                                          bool shared);
++                                                          bool shared, bool own_keyboard);
+ 
+ /** Makes the keystrokes of one user from the sequence of pad states it reads. */
+ class KeystrokeSynth {
+diff --git a/src/hid/input_system.cpp b/src/hid/input_system.cpp
+index 472af48..de55e9b 100644
+--- a/src/hid/input_system.cpp
++++ b/src/hid/input_system.cpp
+@@ -184,7 +184,8 @@ void InputSystem::State::RefreshDevicesLocked(std::vector<ConnectionEvent>& even
+     }
+   }
+   devices = std::move(seen);
+-  users = detail::AssignUsers(devices, owner.GetSettings().shared_pads.Get());
++  users = detail::AssignUsers(devices, owner.GetSettings().shared_pads.Get(),
++                              owner.GetSettings().mnk_own_user.Get());
+   UpdateConnectionsLocked(events);
+ }
+ 
+diff --git a/tests/unit/hid/input_harness.h b/tests/unit/hid/input_harness.h
+index 284c9c9..70356c1 100644
+--- a/tests/unit/hid/input_harness.h
++++ b/tests/unit/hid/input_harness.h
+@@ -116,8 +116,11 @@ class FakeProvider final : public rex::IModule, public rex::IDriverModule {
+ 
+ class InputApp final : public rex::test::ObjectApp<rex::app::App> {
+  public:
+-  explicit InputApp(std::string names, bool shared = false)
+-      : ObjectApp("input_test"), names_(std::move(names)), shared_(shared) {}
++  explicit InputApp(std::string names, bool shared = false, bool own_keyboard = false)
++      : ObjectApp("input_test"),
++        names_(std::move(names)),
++        shared_(shared),
++        own_keyboard_(own_keyboard) {}
+ 
+   std::function<void(rex::hid::IInputSystem&)> body;
+   std::exception_ptr failure;
+@@ -143,6 +146,8 @@ class InputApp final : public rex::test::ObjectApp<rex::app::App> {
+     REX_TRY_VOID(GetInput().GetSettings().drivers.SetText(rex::SettingLayer::kTitle, names_));
+     REX_TRY_VOID(GetInput().GetSettings().shared_pads.SetText(rex::SettingLayer::kTitle,
+                                                               shared_ ? "true" : "false"));
++    REX_TRY_VOID(GetInput().GetSettings().mnk_own_user.SetText(rex::SettingLayer::kTitle,
++                                                               own_keyboard_ ? "true" : "false"));
+     return rex::Ok();
+   }
+ 
+@@ -161,14 +166,15 @@ class InputApp final : public rex::test::ObjectApp<rex::app::App> {
+  private:
+   std::string names_;
+   bool shared_;
++  bool own_keyboard_;
+   rex::test::TempFolder folder_{"rex_input_"};
+   FakeProvider provider_;
+ };
+ 
+ inline void Run(const std::string& names, std::function<void(rex::hid::IInputSystem&)> body,
+-                bool shared = false) {
++                bool shared = false, bool own_keyboard = false) {
+   g_fake = {};
+-  InputApp app(names, shared);
++  InputApp app(names, shared, own_keyboard);
+   app.body = std::move(body);
+   const bool started = static_cast<bool>(app.Start());
+   app.Finish();
+diff --git a/tests/unit/hid/input_system_test.cpp b/tests/unit/hid/input_system_test.cpp
+index 9940a77..d8255d1 100644
+--- a/tests/unit/hid/input_system_test.cpp
++++ b/tests/unit/hid/input_system_test.cpp
+@@ -678,6 +678,56 @@ REX_TEST_CASE("shared pads send every pad press to user 0", "[hid]") {
+       true);
+ }
+ 
++REX_TEST_CASE("the keyboard shares user 0 with the first pad", "[hid]") {
++  Run("fake_a", [](rex::hid::IInputSystem& input) {
++    REQUIRE(input.GetSettings().mnk_mode.Set(true));
++    g_fake[0].devices = {MakePad(1, 0)};
++    g_fake[0].states[1] = Buttons(rex::hid::kPadA);
++    CHECK(input.GetState(0)->state.buttons == rex::hid::kPadA);
++    CHECK_FALSE(input.GetState(1).has_value());
++  });
++}
++
++REX_TEST_CASE("a keyboard with a user of its own moves the pads up", "[hid]") {
++  Run(
++      "fake_a",
++      [](rex::hid::IInputSystem& input) {
++        g_fake[0].devices = {MakePad(1, 0), MakePad(2, 1), MakePad(3, 2), MakePad(4, 3)};
++        g_fake[0].states[1] = Buttons(rex::hid::kPadA);
++        g_fake[0].states[2] = Buttons(rex::hid::kPadB);
++        g_fake[0].states[3] = Buttons(rex::hid::kPadX);
++        g_fake[0].states[4] = Buttons(rex::hid::kPadY);
++        // Off, the keyboard takes no user from the pads.
++        CHECK(input.GetState(0)->state.buttons == rex::hid::kPadA);
++        CHECK(input.GetState(3)->state.buttons == rex::hid::kPadY);
++
++        REQUIRE(input.GetSettings().mnk_mode.Set(true));
++        CHECK(input.GetState(0)->state.buttons == 0);
++        CHECK(input.GetState(1)->state.buttons == rex::hid::kPadA);
++        CHECK(input.GetState(2)->state.buttons == rex::hid::kPadB);
++        CHECK(input.GetState(3)->state.buttons == rex::hid::kPadX);
++
++        g_fake[0].devices = {};
++        ++g_fake[0].revision;
++        CHECK(input.GetState(0).has_value());
++        CHECK_FALSE(input.GetState(1).has_value());
++      },
++      false, true);
++}
++
++REX_TEST_CASE("shared pads win over a keyboard with a user of its own", "[hid]") {
++  Run(
++      "fake_a",
++      [](rex::hid::IInputSystem& input) {
++        REQUIRE(input.GetSettings().mnk_mode.Set(true));
++        g_fake[0].devices = {MakePad(1, 0)};
++        g_fake[0].states[1] = Buttons(rex::hid::kPadA);
++        CHECK(input.GetState(0)->state.buttons == rex::hid::kPadA);
++        CHECK_FALSE(input.GetState(1).has_value());
++      },
++      true, true);
++}
++
+ REX_TEST_CASE("a keyboard tap between two reads is a pad press", "[hid]") {
+   rex::test_ui::UIApp app;
+   app.input_drivers = "none";
+diff --git a/tests/unit/kernel/setting_keys_test.cpp b/tests/unit/kernel/setting_keys_test.cpp
+index 23889c1..3e98642 100644
+--- a/tests/unit/kernel/setting_keys_test.cpp
++++ b/tests/unit/kernel/setting_keys_test.cpp
+@@ -57,6 +57,7 @@ constexpr Expected kSettings[] = {
+     {"hid.mnk_mode", "false"},
+     {"hid.mnk_mouse", "false"},
+     {"hid.mnk_sensitivity", "1"},
++    {"hid.mnk_own_user", "false"},
+     {"hid.mnk_passthrough", "false"},
+     {"title.game_root", ""},
+     {"title.game_writable", "false"},
+-- 
+2.56.0.windows.2
+

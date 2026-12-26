@@ -37,7 +37,7 @@ class Options
     public int FsrSharp = 90, CasSharp;  // percent, each upscaler keeps its own
     public int Aa;                   // 0 off, 1 FXAA, 2 FXAA extreme
     public int Fov = 100, CameraSpeed = 100;  // percent
-    public bool Mips = true, Vsync = true, Fullscreen = true, Spacing = true, Keyboard, Dof = true, Launcher = true, WideCamera, PullIn = true;
+    public bool Mips = true, Vsync = true, Fullscreen = true, Spacing = true, Keyboard, Coop, Dof = true, Launcher = true, WideCamera, PullIn = true;
     public Controls Controls = new Controls();
 }
 
@@ -595,6 +595,7 @@ class Setup
         o.Fullscreen = Get(lines, "ui", "fullscreen") != "false";
         o.Spacing = Get(lines, "onechanbara", "proportional_text") != "false";
         o.Keyboard = Get(lines, "hid", "mnk_mode") == "true";
+        o.Coop = Get(lines, "hid", "mnk_own_user") == "true";
         o.Dof = Get(lines, "onechanbara", "depth_of_field") != "false";
         o.Launcher = Get(lines, "onechanbara", "show_launcher") != "false";
         o.Fov = Percent(Get(lines, "onechanbara", "fov_scale"), 150);
@@ -632,6 +633,7 @@ class Setup
             Set(lines, "ui", "fullscreen", o.Fullscreen ? "true" : "false");
             Set(lines, "onechanbara", "proportional_text", o.Spacing ? "true" : "false");
             Set(lines, "hid", "mnk_mode", o.Keyboard ? "true" : "false");
+            Set(lines, "hid", "mnk_own_user", o.Coop ? "true" : "false");
             Set(lines, "onechanbara", "depth_of_field", o.Dof ? "true" : "false");
             Set(lines, "onechanbara", "show_launcher", o.Launcher ? "true" : "false");
             Set(lines, "onechanbara", "fov_scale", o.Fov.ToString());

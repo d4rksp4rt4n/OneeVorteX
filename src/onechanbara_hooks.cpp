@@ -887,10 +887,16 @@ float TiltSpeed(const void* camera, float height) {
                     1.0f, 20.0f);
 }
 
+// The two players' cameras. Which controller each player has is set by who presses Start: at the title
+// for the first, when asked for the second.
+int CameraOf(const void* camera, const u8* base) { return camera != base + 0x8625E230; }
+u32 ControllerOf(int player, const u8* base) { return LoadGuest32(base, 0x8823B178 + 4 * player); }
+float fade_share[2] = {1, 1};  // of the game's own distance each camera is at, for WideCameraFade
+
 // onechanbara.mouse_camera: the game turns the camera at one speed however far the stick is held, so
 // the mouse moves the camera itself: the heights the stick moves (+556 and +568) before the update,
 // and the turn (f31) inside it.
-// Only player 1's camera, the first of the two at 0x8625E230: the keyboard and mouse are theirs.
+// Only the camera of the player with the first controller, which is always the keyboard's.
 constexpr float kMouseTurn = 0.0015f;  // radians per mouse count
 const void* mouse_camera = nullptr;    // that camera, once it has been updated
 float mouse_turn = 0;                  // still to be made: the game skips the turn in some updates
@@ -903,7 +909,7 @@ bool CameraReversed(const u8* base) { return LoadGuest32(base, 0x86279854) != 0;
 void MoveByMouse(void* camera, const u8* base) {
   using Clock = std::chrono::steady_clock;
   static Clock::time_point last;
-  if (camera != base + 0x8625E230) return;
+  if (ControllerOf(CameraOf(camera, base), base) != 0) return;
   mouse_camera = camera;
   mouse_reach = 0;
   if (++turn_age > 3) mouse_turn = 0;
@@ -952,7 +958,6 @@ struct Boom {
 struct {
   bool on = false;
   float distance, height;  // the game's own, put back after the update
-  float share = 1;         // of that distance the camera is at
 } pull;
 
 // How far from the character (at +544) the camera can be in the direction x, z.
@@ -1000,7 +1005,7 @@ void PullIn(PPCContext& c, u8* base, void* camera, float turn) {
   const float s = std::sin(turn), co = std::cos(turn);
   const float free = FreeLength(c, base, camera, z * s + x * co, z * co - x * s, full);
 
-  Boom& boom = booms[camera != base + 0x8625E230];
+  Boom& boom = booms[CameraOf(camera, base)];
   const auto now = Clock::now();
   boom.resumed = now - boom.last > std::chrono::milliseconds(100);
   boom.last = now;
@@ -1010,7 +1015,7 @@ void PullIn(PPCContext& c, u8* base, void* camera, float turn) {
   pull.on = true;
   pull.distance = full;
   pull.height = LoadF32(camera, 556);
-  pull.share = std::min(boom.length / full, 1.0f);
+  fade_share[CameraOf(camera, base)] *= std::min(boom.length / full, 1.0f);
   // As on an arm: the height above the point looked at shrinks along, so the view keeps its tilt.
   const float aim = LoadF32(camera, 576);
   StoreF32(camera, 552, boom.length);
@@ -1044,7 +1049,7 @@ REX_MIDASM_HOOK(PullInAhead, (PPCRegister& r3)) {
 REX_MIDASM_AT(PullInAhead, 0x82292D84, before, r3);
 REX_MIDASM_BRANCH(PullInPlace, (PPCContext& c, u8* r13_host, void* r31)) {
   if (!pull.on) return false;
-  Boom& boom = booms[r31 != r13_host - c.r13.u32 + 0x8625E230];
+  Boom& boom = booms[CameraOf(r31, r13_host - c.r13.u32)];
   float& y = c.v127.f32[2];  // of the place
   boom.rise = boom.resumed ? LoadF32(r31, 20) - y : boom.rise * 0.85f;
   y += boom.rise;
@@ -1066,15 +1071,18 @@ REX_MIDASM_BRANCH(PullInTurned, ()) { return pull.on; }
 REX_MIDASM_AT(PullInTurned, 0x82294CA4, before, 0x82294CA8);
 
 REX_MIDASM_HOOK(WideCameraBegin, (void* r31, PPCContext& c, u8* r13_host)) {
+  const u8* base = r13_host - c.r13.u32;
+  float& share = fade_share[CameraOf(r31, base)];
   pull.on = false;
-  MoveByMouse(r31, r13_host - c.r13.u32);
+  share = 1;
+  MoveByMouse(r31, base);
   wide_camera.scale = 0;
   if (!onechanbara::wide_camera_range || LoadF32(r31, 580) < 1) return;  // < 1: not set up yet
   for (size_t i = 0; i < std::size(kCameraLimits); ++i)
     wide_camera.limits[i] = LoadF32(r31, kCameraLimits[i]);
   const float height = LoadF32(r31, 556);
   const float low = Lowness(height);
-  wide_camera.scale = 1 - (1 - kLowDistance) * low;
+  share = wide_camera.scale = 1 - (1 - kLowDistance) * low;
   for (u32 offset : {552u, 564u, 580u}) StoreF32(r31, offset, LoadF32(r31, offset) * wide_camera.scale);
   StoreF32(r31, 576, LoadF32(r31, 576) + kLowAim * low);
   // Limits as far apart as the game's own, moving along with the camera: it moves by a share of that.
@@ -1113,12 +1121,18 @@ REX_MIDASM_AT(WideCameraTilt556, 0x8228FDE4, before, r31, f12);
 REX_MIDASM_AT(WideCameraTilt556, 0x8228FE78, before, r31, f12);
 
 // The game fades out characters less than 130 deep in view (f1, in sub_822E2128), which the closer
-// camera would always trip. Fade at the same share of the camera distance as before.
-REX_MIDASM_HOOK(WideCameraFade, (PPCRegister& f1)) {
-  if (wide_camera.scale > 0) f1.f64 /= wide_camera.scale;
-  if (pull.on) f1.f64 /= pull.share;
+// camera would always trip. Fade at the same share of the camera distance as before. The view (r30) has
+// the number of its camera at +148; both are updated before either is drawn.
+REX_MIDASM_HOOK(WideCameraFade, (void* r30, PPCRegister& f1)) {
+  f1.f64 /= fade_share[LoadGuest32(static_cast<const u8*>(r30), 148) == 1];
 }
-REX_MIDASM_AT(WideCameraFade, 0x822E21A0, before, f1);
+REX_MIDASM_AT(WideCameraFade, 0x822E21A0, before, r30, f1);
+
+// The game saves to the profile of the controller player 1 pressed Start on (r3), and says to sign in when
+// it has none. There is one profile, the first controller's: use it whichever that was.
+REX_MIDASM_HOOK(PlayerOneProfile, (PPCRegister& r3)) { r3.u64 = 0; }
+REX_MIDASM_AT(PlayerOneProfile, 0x82623744, before, r3);  // sub_82623730, who is signed in
+REX_MIDASM_AT(PlayerOneProfile, 0x82371E18, before, r3);  // sub_82371BF8, where to save
 
 // The sky of chapter 11 and the start of 12 (Field\h06) is a ring of clouds, open at the top, showing the
 // black the scene starts from when the camera looks up. Right before that area (r3) is drawn, fill

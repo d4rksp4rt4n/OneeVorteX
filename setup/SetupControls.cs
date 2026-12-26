@@ -321,7 +321,7 @@ partial class SetupWindow
         Get<Slider>("RightDead").Value = c.RightDead;
         Get<Slider>("MouseSpeed").Value = c.MouseSpeed;
         Turn("MouseCam", c.Mouse);
-        Get<UIElement>("MouseCam").IsEnabled = On("Keyboard");
+        Get<UIElement>("MouseCam").IsEnabled = Get<UIElement>("Coop").IsEnabled = On("Keyboard");
         Get<UIElement>("MouseSpeed").IsEnabled = On("Keyboard") && c.Mouse;
         Turn(c.Mouse && c.Keys.SequenceEqual(Controls.MouseLayout) ? "LayoutMouse"
              : !c.Mouse && c.Keys.SequenceEqual(Controls.KeyLayout) ? "LayoutKeys" : "LayoutOwn", true);

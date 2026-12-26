@@ -211,6 +211,15 @@
       "defaults": { "hid/mnk_mode": "false" }
     },
     {
+      "id": "coop", "label": "Co-op with keyboard and controller", "group": "Controls",
+      "help": "With the keyboard on: it and a controller are two players instead of one. The first to press Start is player 1. Two controllers are always two players.",
+      "choices": [
+        { "label": "On", "set": { "hid/mnk_own_user": "true" } },
+        { "label": "Off", "set": { "hid/mnk_own_user": "false" } }
+      ],
+      "defaults": { "hid/mnk_own_user": "false" }
+    },
+    {
       "id": "mouse_speed", "label": "Mouse sensitivity", "group": "Controls",
       "help": "How far the mouse turns the camera, in percent.",
       "slider": { "key": "onechanbara/mouse_sensitivity", "min": 10, "max": 400, "step": 5, "format": "%.0f" },
