@@ -105,9 +105,9 @@ D:\OneeVorteX\
 If you run it from `setup\` in a clone of this repository, it uses that clone and puts the tools and
 game files next to it instead.
 
-### 3. Install the build tools
+### 3. The build tools
 
-If *Build tools* doesn't show a green check, press **Install tools**. It downloads a portable toolchain
+**SET UP** installs them first, if they're missing: a portable toolchain
 (about 1.6 GB, 1.4 GB on disk) into `tools\toolchain`, without administrator rights and without
 touching the rest of your system:
 
@@ -121,7 +121,8 @@ asks you to allow it.
 
 ### 4. Set up and build
 
-Under *Game*, choose your disc image (`.iso`) with **Browse...**, then press **Set up and build**. It:
+On **Home**, choose your disc image (`.iso`) with **Browse...**, or type the folder of an extracted disc,
+then press **SET UP**. After the build tools it:
 
 1. downloads this source (or updates it),
 2. builds the patched ReXGlue SDK (first time only),
@@ -129,36 +130,39 @@ Under *Game*, choose your disc image (`.iso`) with **Browse...**, then press **S
 4. builds the game,
 5. saves the options.
 
-The first run takes a long time (the SDK and the game are large builds); the log at the bottom shows each step. If the game files
-are already in the folder (`default.xex` and `Media\`), you don't need the image.
+The first run takes a long time (the SDK and the game are large builds). The window shows which step is
+running and for how long; the **Log** tab has everything they print. If the game files are already in the
+folder (`default.xex` and `Media\`), you don't need the image.
 
 ### 5. DLC (optional)
 
-Under *DLC*, choose the folder with your DLC packages. The setup lists the packages of this game and
+On the **DLC** tab, choose the folder with your DLC packages. The setup lists the packages of this game and
 **Install DLC** extracts them where the game finds them. The *Single Pack* bundle contains every pack,
 so when it's there the individual packs are skipped (installing both lists each item twice).
 
 ### 6. Options and Play
 
+The options are on the **Settings** tab; resolution, fullscreen and VSync are on **Home** too.
+
 | Option | |
 |---|---|
-| Resolution | Internal resolution: 720p (original), 1440p or 2160p. With fullscreen the picture is scaled to your screen, so 1440p also looks sharper on a 1080p monitor. |
+| Resolution | Internal resolution: 720p (original), 1440p or 4K. With fullscreen the picture is scaled to your screen, so 1440p also looks sharper on a 1080p monitor. |
 | Texture filtering | Anisotropic filtering, or the game's own. |
 | Upscaling | How the picture is scaled to your screen: Bilinear, AMD FSR 1 or AMD CAS. |
 | Sharpness | Sharpening of FSR 1 (90% is AMD's default) or CAS. |
 | Anti-aliasing | FXAA or FXAA extreme, applied at the game's resolution before upscaling. |
-| Generate missing mipmaps | Removes the shimmer on distant textures the game ships without mipmaps. |
+| Missing mipmaps | Removes the shimmer on distant textures the game ships without mipmaps. |
 | Depth of field | The game's distance blur; off gives a sharp picture. |
 | Field of view | 50% to 150% of the game's own; higher shows more around the character. |
 | Camera speed | How fast the right stick turns the camera, 50% to 200% of the game's own speed. |
 | Wider camera range | The camera can go higher, for a view from above, and lower, moving closer to look up at the character. |
-| Proportional text spacing | Spaces letters by their width; off keeps the console's even spacing. |
+| Proportional text | Spaces letters by their width; off keeps the console's even spacing. |
 | Keyboard as controller | Play with the keyboard (see *Keyboard controls*). |
 | VSync, Fullscreen | |
 | Game launcher at startup | Off: `onechanbara.exe` starts the game directly. Hold **Shift** while starting it, or run it with `--launcher`, to see the launcher again. |
 
-Press **Play**. The options are saved to `onechanbara.toml` next to the game when you press Play or
-finish the setup. **Game launcher** opens the game's own launcher with the same options. **Desktop shortcut**
+Press **PLAY**. The options are saved to `onechanbara.toml` next to the game when you press Play or
+finish the setup. **Open the game launcher** opens the game's own launcher with the same options. **Desktop shortcut**
 puts an OneeVorteX icon on your desktop that starts the game.
 
 ### Updates
