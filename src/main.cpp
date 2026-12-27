@@ -2,6 +2,8 @@
 
 #include <array>
 #include <chrono>
+#include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <thread>
 #include <utility>
@@ -28,12 +30,14 @@
 #include "port_settings.h"
 #include "save_backup.h"
 #include "textures.h"
+#include "translation.h"
 
 class OnechanbaraApp : public rex::app::TitleApp {
  public:
   OnechanbaraApp() : TitleApp("onechanbara", kPPCImageConfig) {}
 
   bool skip_launcher = false, force_launcher = false;
+  std::filesystem::path export_text;
 
  protected:
   // Defaults for a fresh folder with no config file; onechanbara.toml overrides each one.
@@ -71,8 +75,11 @@ class OnechanbaraApp : public rex::app::TitleApp {
                                     std::to_string(shadow & 0x1FFFFFFF));
         !r)
       return r;
-    modded_ = onechanbara::LoadMods(title.GetFileSystem(), title.GetTitlePaths().game_root.Get(),
-                                    REX_PATHS().user_root.Get() / "cache" / "mods") > 0;
+    // For the setup: writes the game's text and quits. It is encrypted on the disc, so the game is loaded first.
+    if (!export_text.empty()) std::_Exit(onechanbara::ExportText(title.GetGuestMemory(), export_text));
+    modded_ = onechanbara::LoadMods(title.GetFileSystem(), title.GetGuestMemory(),
+                                    title.GetTitlePaths().game_root.Get(),
+                                    REX_PATHS().user_root.Get() / "cache" / "mods");
     StartAchievements(title.GetAchievementManager());
     // The mouse camera reads the mouse's motion, which needs the pointer held in the window. From here
     // on, so that the launcher keeps its pointer. ReXGlue's own mouse stick would move the camera a
@@ -137,9 +144,14 @@ class OnechanbaraApp : public rex::app::TitleApp {
 
 int OnechanbaraMain(OnechanbaraApp& app, const rex::CLIArgList& args) {
   // For the setup: writes the game's textures as DDS files, without opening the window.
-  if (const auto root = args.Get("export-textures"))
-    return onechanbara::ExportTextures(std::filesystem::path(
-        std::u8string_view(reinterpret_cast<const char8_t*>(root->data()), root->size())));
+  const auto path = [](const auto& arg) {
+    return std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(arg->data()), arg->size()));
+  };
+  if (const auto root = args.Get("export-textures")) return onechanbara::ExportTextures(path(root));
+  if (const auto file = args.Get("export-text")) {
+    app.export_text = path(file);
+    app.skip_launcher = true;
+  }
   if (app.Init(args) && !rex::app::IsShutdownRequested()) {
     // onechanbara.show_launcher off skips it too, unless --launcher or Shift held at startup.
     bool show = !app.skip_launcher && onechanbara::Settings().show_launcher.Get();

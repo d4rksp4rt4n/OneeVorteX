@@ -361,6 +361,7 @@
                 <StackPanel Orientation="Horizontal" Margin="0,0,0,9">
                   <Button x:Name="Mods" Style="{StaticResource Link}" Content="Mods folder"/>
                   <Button x:Name="Textures" Style="{StaticResource Link}" Content="Export textures" Margin="18,0,0,0"/>
+                  <Button x:Name="ExportText" Style="{StaticResource Link}" Content="Export text" Margin="18,0,0,0"/>
                 </StackPanel>
                 <Button x:Name="Rebuild" Style="{StaticResource Link}" Content="Set up and build" Margin="0,0,0,9"/>
                 <Button x:Name="Change" Style="{StaticResource Link}" Content="Change folder or disc"/>

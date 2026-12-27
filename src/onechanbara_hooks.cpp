@@ -21,6 +21,7 @@
 
 #include "generated/default/onechanbara_funcs.h"
 #include "port_settings.h"
+#include "translation.h"
 
 // Frame pacing: the frame tick (sub_82627B00, run by the game's tick thread) re-arms a one-shot
 // timer for 1/60 s *after* each tick and then releases the main loop's frame semaphore. So every
@@ -94,9 +95,7 @@ REX_MIDASM_AT(MapRayNanGuard, 0x822B7550, before, 0x822B780C, ctx);
 // Digits keep one width so counters don't jitter. Characters outside the table (kana, kanji,
 // symbols) keep the cell. Ink columns measured from font.bin's alpha at > 48/255.
 namespace {
-struct Ink {
-  u8 left, right;  // ink columns [left, right) of the 32-texel cell; right == 0: keep the cell
-};
+using onechanbara::Ink;
 constexpr Ink kInk[] = {  // characters 33..255
     {14, 19}, {1, 12}, {3, 27}, {7, 23}, {0, 0}, {5, 28}, {12, 22}, {20, 29}, {2, 11}, {6, 24}, {4, 28}, {4, 9},
     {4, 30}, {6, 11}, {3, 31}, {7, 25}, {7, 25}, {7, 25}, {7, 25}, {7, 25}, {7, 25}, {7, 25}, {7, 25}, {7, 25},
@@ -123,6 +122,7 @@ constexpr double kTextGap = 5;     // texels between glyphs
 constexpr double kTextSpace = 10;  // space advance in texels (the game uses half a cell, 16)
 
 const Ink* InkOf(u32 ch) {
+  if (const auto* added = onechanbara::FindAddedLetter(ch)) return added->ink.right ? &added->ink : nullptr;
   if (ch < 33 || ch > 255 || kInk[ch - 33].right == 0) return nullptr;
   return &kInk[ch - 33];
 }
@@ -808,6 +808,19 @@ REX_MIDASM_HOOK(MessagePc, (PPCContext& c, u8* r13_host)) {
   c.r3.u64 = result;
 }
 REX_MIDASM_AT(MessagePc, 0x823F0148, before, ctx, r13);
+
+// Letters a translation added to the font (translation.h): sub_8262DA50 turns a character (r4) into a font
+// cell, and takes a Shift-JIS code as it is.
+REX_MIDASM_HOOK(AddedLetterCell, (PPCRegister& r4)) {
+  if (const auto* added = onechanbara::FindAddedLetter(r4.u32 & 0xFFFF)) r4.u64 = added->code;
+}
+REX_MIDASM_AT(AddedLetterCell, 0x8262DA50, before, r4);
+
+// The picture fonts of the menus: sub_822C51F8 and sub_822C5690 turn a character (r3) into a picture, and
+// leave a gap for one they don't have.
+REX_MIDASM_HOOK(MenuFontLetter, (PPCRegister& r3)) { r3.u64 = onechanbara::MenuLetter(r3.u32 & 0xFFFF); }
+REX_MIDASM_AT(MenuFontLetter, 0x822C51F8, before, r3);
+REX_MIDASM_AT(MenuFontLetter, 0x822C5690, before, r3);
 
 // Field of view: sub_8261A158 builds every camera's projection matrix (vertical FOV f1, aspect f2,
 // near f3, far f4). The renderer keeps the result and derives the rest from it, so culling follows.

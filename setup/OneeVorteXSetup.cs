@@ -715,15 +715,26 @@ class Setup
     // The game's textures as DDS files, in Root\textures (src/textures.cpp).
     public bool ExportTextures()
     {
-        // A game built before it had this would just start.
-        if (!File.Exists(GameExe) || Encoding.ASCII.GetString(File.ReadAllBytes(GameExe)).IndexOf("export-textures", StringComparison.Ordinal) < 0)
-        {
-            Log("Build the game again first: this version of it can't export its textures.");
-            return false;
-        }
+        if (!GameHas("export-textures")) return false;
         if (Run(GameExe, "\"--export-textures=" + Root.Replace('\\', '/') + "\"", Path.GetDirectoryName(GameExe)) != 0) return false;
         OpenFolder(Path.Combine(Root, "textures"));
         return true;
+    }
+    // The game's English text as Root\text.po, to translate (src/translation.cpp). Keeps one that is there.
+    public bool ExportText()
+    {
+        string file = Path.Combine(Root, "text.po");
+        if (!GameHas("export-text")) return false;
+        if (Run(GameExe, "\"--export-text=" + file.Replace('\\', '/') + "\"", Path.GetDirectoryName(GameExe)) != 0) return false;
+        Process.Start("explorer.exe", "/select,\"" + file + "\"");
+        return true;
+    }
+    // A game built before it had the option would just start.
+    bool GameHas(string option)
+    {
+        if (File.Exists(GameExe) && Encoding.ASCII.GetString(File.ReadAllBytes(GameExe)).IndexOf(option + "\0", StringComparison.Ordinal) >= 0) return true;
+        Log("Build the game again first: this version of it can't do that yet.");
+        return false;
     }
     void OpenFolder(string folder)
     {

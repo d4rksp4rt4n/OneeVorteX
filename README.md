@@ -65,6 +65,8 @@ performance optimizations, and PC-specific quality-of-life features.
 - **PC wording:** Messages say "PC" instead of "Xbox 360 console".
 - **Mods:** Files in a `mods` folder are used instead of the game's own, which stay untouched. The
   textures can be exported as DDS files and replaced one by one, which is still experimental (see *Mods*).
+- **Translations:** The game's text can be exported, translated and put in the `mods` folder, in any
+  language. Letters the game's font lacks are added to it (see *Translations*).
 - **Save backups:** The last ten versions of your saves are kept, copied as the game starts.
 - **Recomp Achievements:** Started from RecompLauncher, the game hands it its
   achievements and each unlock as it happens, through the
@@ -227,6 +229,33 @@ the game's: don't share them, only your own work.
 
 With RecompLauncher, achievements earned with a mod that replaces files count as Casual, not Ranked.
 
+### Translations
+
+A translation is one text file, `text.po`, in a mod's folder. To use one someone made, put its folder in
+`mods`. To make one:
+
+1. Press **Export text** on the setup's **Home** tab. It saves the game's 1,653 texts as `text.po` beside
+   `Media`. Without the setup, run `onechanbara.exe --export-text=<the file to write>`.
+2. Copy the file to `mods\My translation\text.po` and translate it with [Poedit](https://poedit.net) or a
+   text editor that saves UTF-8. What isn't translated yet stays in English, so you can look at your work in
+   the game as you go: it reads the file each time it starts.
+3. Read the log (`logs`, next to `onechanbara.exe`) when a text stays in English. It lists the ones that
+   can't be used and why.
+
+Some things to know:
+
+- Each text says how many characters it has room for. That is what the game can take, not what fits on the
+  screen, so look at the longer ones in the game.
+- Keep `%s`, where the game puts a name, and the line breaks. The game doesn't break lines by itself.
+- Translate `A Yes B No` the same way everywhere, with the `A` and `B`: the game draws the buttons there.
+- The font gets the letters it lacks, up to 160 of them, so accents, Cyrillic and Greek work. The pause menu, the
+  options and the other menus in capitals have their own letters, only A to Z: accents are left out there,
+  and other alphabets don't show, so leave those texts in English or write them with A to Z.
+- The title screen, the main menu and the names of the chapters and quests are pictures.
+- Translations replace the English text. They don't show when the game's language is French.
+
+The exported file is the game's: don't share it as it is, only your translation.
+
 ### Updates
 
 When there is a newer version of the port on GitHub, the setup and the game's launcher say *Game update
@@ -301,6 +330,8 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
 - **`onechanbara_manifest.toml`**: Configures the game's `setjmp`/`longjmp` behavior, allowing libjpeg's error-handling path to work correctly during startup.
 
 - **`src/mods.cpp`**: Makes the game read the files in the `mods` folder instead of its own (see *Mods*).
+- **`src/translation.cpp`**: Exports the game's text, puts a translation in its place and draws the letters the
+  font lacks (see *Translations*).
 - **`src/textures.cpp`**: Exports the textures in the game's archives, and puts a mod's in their place.
 - **`src/save_backup.cpp`**: Copies the saves as the game starts (see *Save backups*).
 - **`src/onechanbara_hooks.cpp`**: Contains game-specific runtime hooks and fixes:

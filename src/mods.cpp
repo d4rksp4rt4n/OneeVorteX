@@ -1,4 +1,4 @@
-// onechanbara - replacement game files and textures from the mods folder.
+// onechanbara - replacement game files, textures and text from the mods folder.
 
 #include "mods.h"
 
@@ -18,11 +18,14 @@
 #include <rex/logging/log_category.h>
 
 #include "textures.h"
+#include "translation.h"
 
 namespace onechanbara {
 namespace {
 
 namespace fs = std::filesystem;
+
+constexpr const char *kFont = "media\\sys\\font.bin", *kText = "text.po";
 
 std::string GuestPath(const fs::path& path) {
   const auto text = path.u8string();
@@ -53,6 +56,7 @@ void Use(Map& map, const std::string& name, const fs::path& file) {
 
 size_t Collect(rex::filesystem::IFileSystem& files, const fs::path& root, Replacements& out) {
   size_t count = 0;
+  if (!fs::is_directory(root / "Media")) return count;
   for (auto it = fs::recursive_directory_iterator(root / "Media"); it != fs::end(it); ++it) {
     const bool folder = it->is_directory();
     if (folder ? !IsArchive(it->path()) : !it->is_regular_file()) continue;
@@ -93,8 +97,8 @@ std::string ReadGameFile(rex::filesystem::IFileSystem& files, const std::string&
 
 // The archive with the textures in it, in a folder of cache named after its contents, so that it is written
 // only once. It keeps its own name: the game's files only open one that is also in the original folder.
-// Empty when none of the textures could be used.
-fs::path Patch(std::string archive, const fs::path& name, const std::map<std::string, fs::path>& textures,
+// The font also gets the letters a translation needs. Empty when none of the textures could be used.
+fs::path Patch(std::string archive, const std::string& path, const std::map<std::string, fs::path>& textures,
                const fs::path& cache) {
   std::map<std::string, PackedTexture> found;
   for (PackedTexture& t : FindTextures(archive)) found.emplace(t.name, t);
@@ -107,10 +111,14 @@ fs::path Patch(std::string archive, const fs::path& name, const std::map<std::st
     if (problem.empty()) ++used;
     else REXLOG_WARN("Mods: {} not used: {}", GuestPath(file), problem);
   }
+  if (path == kFont && HasAddedLetters()) {
+    if (const std::string problem = DrawAddedLetters(archive); problem.empty()) ++used;
+    else REXLOG_WARN("Translation: letters are missing from the font: {}", problem);
+  }
   if (!used) return {};
   uint64_t hash = 0xCBF29CE484222325;  // FNV-1a
   for (const unsigned char c : archive) hash = (hash ^ c) * 0x100000001B3;
-  const fs::path file = cache / std::format("{:016x}", hash) / name;
+  const fs::path file = cache / std::format("{:016x}", hash) / path.substr(path.rfind('\\') + 1);
   std::error_code ec;
   if (fs::file_size(file, ec) != archive.size() || ec) {
     fs::create_directories(file.parent_path());
@@ -121,24 +129,31 @@ fs::path Patch(std::string archive, const fs::path& name, const std::map<std::st
 
 }  // namespace
 
-size_t LoadMods(rex::filesystem::IFileSystem& files, const fs::path& game_root, const fs::path& cache) try {
+bool LoadMods(rex::filesystem::IFileSystem& files, rex::kernel::GuestMemory& memory, const fs::path& game_root,
+              const fs::path& cache) try {
   const fs::path mods = (fs::is_directory(game_root) ? game_root : game_root.parent_path()) / "mods";
   const auto disc = files.FindLink("game:");
-  if (!disc) return 0;
+  if (!disc) return false;
 
   // A Media folder right in mods counts as a mod too, the first one.
   std::vector<fs::path> roots;
   if (fs::is_directory(mods))
     for (const auto& e : fs::directory_iterator(mods))
-      if (e.is_directory() && fs::is_directory(e.path() / "Media")) roots.push_back(e.path());
+      if (e.is_directory() && (fs::is_directory(e.path() / "Media") || fs::exists(e.path() / kText)))
+        roots.push_back(e.path());
   std::ranges::sort(roots);
-  if (fs::is_directory(mods / "Media")) roots.insert(roots.begin(), mods);
+  if (fs::is_directory(mods / "Media") || fs::exists(mods / kText)) roots.insert(roots.begin(), mods);
 
   Replacements found;
+  std::vector<fs::path> translations;
   for (const fs::path& root : roots) {
     const size_t count = Collect(files, root, found);
     REXLOG_INFO("Mods: {}, {} files", root == mods ? "Media" : GuestPath(root.filename()), count);
+    if (fs::exists(root / kText)) translations.push_back(root / kText);
   }
+  const bool replaced = !found.files.empty() || !found.textures.empty();
+  LoadTranslations(memory, translations);
+  if (HasAddedLetters()) found.textures[kFont];
 
   // Textures go into the archive of a mod that replaces it whole, or else into the game's.
   std::set<fs::path> patched;
@@ -147,7 +162,7 @@ size_t LoadMods(rex::filesystem::IFileSystem& files, const fs::path& game_root, 
     try {
       const fs::path file =
           Patch(whole != found.files.end() ? ReadFile(whole->second) : ReadGameFile(files, path),
-                path.substr(path.rfind('\\') + 1), textures, cache);
+                path, textures, cache);
       if (file.empty()) continue;
       patched.insert(file.parent_path().filename());
       found.files[path] = file;
@@ -159,7 +174,7 @@ size_t LoadMods(rex::filesystem::IFileSystem& files, const fs::path& game_root, 
   if (fs::is_directory(cache, ec))  // archives of mods that changed or are gone
     for (const auto& e : fs::directory_iterator(cache, ec))
       if (!patched.contains(e.path().filename())) fs::remove_all(e.path(), ec);
-  if (found.files.empty()) return 0;
+  if (found.files.empty()) return false;
 
   // The first link that matches a path is followed, then the result is looked up again. So a link from
   // the file's place on the disc is enough, however the game names the drive.
@@ -167,7 +182,7 @@ size_t LoadMods(rex::filesystem::IFileSystem& files, const fs::path& game_root, 
   using enum rex::filesystem::ProviderType;
   if (auto r = files.Mount({mods_mount, kHostDirectory, mods, {}, {}}); !r) {
     REXLOG_ERROR("Mods: {}", r.error().message);
-    return 0;
+    return false;
   }
   if (!patched.empty())
     if (auto r = files.Mount({cache_mount, kHostDirectory, cache, {}, {}}); !r)
@@ -180,10 +195,10 @@ size_t LoadMods(rex::filesystem::IFileSystem& files, const fs::path& game_root, 
     if (auto r = files.Link(*disc + "\\" + path, target); r) ++linked;
     else REXLOG_ERROR("Mods: {}", r.error().message);
   }
-  return linked;
+  return replaced && linked;
 } catch (const std::exception& e) {
   REXLOG_ERROR("Mods: {}", e.what());
-  return 0;
+  return false;
 }
 
 }  // namespace onechanbara
