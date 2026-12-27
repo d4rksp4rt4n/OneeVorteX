@@ -48,7 +48,7 @@ class Package { public string File, Name; public DlcState State; }
 
 class Setup
 {
-    public const string Version = "1.7";
+    public const string Version = "1.8";
     const string RepoUrl = "https://github.com/d4rksp4rt4n/OneeVorteX.git";
     // SHA-1 of the supported default.xex after its header (the header differs between dumps).
     const string XexImageSha1 = "CB2CED07372D5F55745F4666B7D5F073B2A948ED";
