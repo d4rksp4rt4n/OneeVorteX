@@ -260,8 +260,10 @@
     "{install}/OneeVorteX/out/build/win-amd64/RelWithDebInfo/user/B13EBABEBABEBABE",
     "{install}/OneeVorteX/out/build/win-amd64/RelWithDebInfo/user/achievements"
   ],
+  "actions": [{ "id": "mods", "label": "Open Mods Folder", "open": "mods" }],
   "folders": {
     "game": [{ "path": "{install}/Media" }],
+    "mods": [{ "path": "{install}/mods" }],
     "logs": [{ "path": "{install}/OneeVorteX/out/build/win-amd64/RelWithDebInfo/logs" }],
     "saves": [{ "path": "{install}/OneeVorteX/out/build/win-amd64/RelWithDebInfo/user/B13EBABEBABEBABE/445007EA" }]
   }

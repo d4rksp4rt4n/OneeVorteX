@@ -709,9 +709,24 @@ class Setup
         Launch("--play");
     }
     // The copies of the saves the game makes as it starts (src/save_backup.cpp).
-    public void OpenBackups()
+    public void OpenBackups() { OpenFolder(Path.Combine(Path.GetDirectoryName(GameExe), @"user\backups")); }
+    // Replacement game files (src/mods.cpp).
+    public void OpenMods() { OpenFolder(Path.Combine(Root, "mods")); }
+    // The game's textures as DDS files, in Root\textures (src/textures.cpp).
+    public bool ExportTextures()
     {
-        string folder = Path.Combine(Path.GetDirectoryName(GameExe), @"user\backups");
+        // A game built before it had this would just start.
+        if (!File.Exists(GameExe) || Encoding.ASCII.GetString(File.ReadAllBytes(GameExe)).IndexOf("export-textures", StringComparison.Ordinal) < 0)
+        {
+            Log("Build the game again first: this version of it can't export its textures.");
+            return false;
+        }
+        if (Run(GameExe, "\"--export-textures=" + Root.Replace('\\', '/') + "\"", Path.GetDirectoryName(GameExe)) != 0) return false;
+        OpenFolder(Path.Combine(Root, "textures"));
+        return true;
+    }
+    void OpenFolder(string folder)
+    {
         try { Directory.CreateDirectory(folder); Process.Start(folder); }
         catch (Exception e) { Log("Couldn't open " + folder + ": " + e.Message); }
     }

@@ -206,6 +206,8 @@ partial class SetupWindow
         Btn("Launcher").Click += delegate { setup.Launch("--launcher"); };
         Btn("Shortcut").Click += delegate { setup.MakeShortcut(); };
         Btn("Backups").Click += delegate { setup.OpenBackups(); };
+        Btn("Mods").Click += delegate { setup.OpenMods(); };
+        Btn("Textures").Click += delegate { Start(false, setup.ExportTextures); Open("Log"); };
         Btn("Change").Click += delegate { changingFolder = true; Refresh(); };
         Btn("Retry").Click += delegate { failed = false; changingFolder = true; Refresh(); };
         Btn("ShowLog").Click += delegate { Open("Log"); };
@@ -253,7 +255,7 @@ partial class SetupWindow
         main.Content = busy ? (building ? "BUILDING…" : "WORKING…") : failed ? "TRY AGAIN" : view == "ready" ? "PLAY" : "SET UP";
         main.IsEnabled = !busy;
         Visible("AltPlay", !busy && ready && view != "ready");
-        foreach (var n in new[] { "Rebuild", "Launcher", "Shortcut", "Change", "BrowseDlc", "DlcFolder" }) Get<UIElement>(n).IsEnabled = !busy;
+        foreach (var n in new[] { "Rebuild", "Launcher", "Shortcut", "Textures", "Change", "BrowseDlc", "DlcFolder" }) Get<UIElement>(n).IsEnabled = !busy;
         Btn("BrowseFolder").IsEnabled = !busy && !setup.InRepo;
         Visible("Retry", failed);
         Btn("InstallDlc").IsEnabled = !busy && File.Exists(setup.GameExe) && File.Exists(setup.Sdk) && setup.Packages.Any(k => k.State == DlcState.New);

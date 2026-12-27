@@ -16,7 +16,7 @@ endif ()
 rexglue_project(onechanbara OUTPUT_DIR generated/default)
 
 # Host sources. src/main.cpp stays on the executable.
-set(ONECHANBARA_HOST_SOURCES src/onechanbara_hooks.cpp src/launcher.cpp src/save_backup.cpp)
+set(ONECHANBARA_HOST_SOURCES src/onechanbara_hooks.cpp src/launcher.cpp src/save_backup.cpp src/mods.cpp src/textures.cpp)
 
 # OBJECT and never STATIC, an archive drops the REX_EXPORT symbols.
 add_library(onechanbara_common OBJECT ${ONECHANBARA_HOST_SOURCES})

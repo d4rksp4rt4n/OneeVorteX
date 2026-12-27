@@ -63,6 +63,9 @@ performance optimizations, and PC-specific quality-of-life features.
   with a confirmation dialog, allowing the game to be closed normally. The menu
   is centred to make room for it.
 - **PC wording:** Messages say "PC" instead of "Xbox 360 console".
+- **Mods:** Files in a `mods` folder are used instead of the game's own, which stay untouched. The
+  textures can be exported as DDS files and replaced one by one, which is still experimental (see *Mods*).
+- **Save backups:** The last ten versions of your saves are kept, copied as the game starts.
 - **Recomp Achievements:** Started from RecompLauncher, the game hands it its
   achievements and each unlock as it happens, through the
   [Recomp Achievements](https://github.com/elripalda/RecompAchievements) library
@@ -184,6 +187,46 @@ last copy, and keeps the last ten. **Save backups** on the setup's **Home** tab 
 To go back to one, close the game and copy what's inside its folder into `user`, replacing the files there.
 To keep one for good, rename its folder.
 
+### Mods
+
+The game can use your own files instead of the ones on the disc, which stay as they are. Make a `mods`
+folder beside `Media` (**Mods folder** on the setup's **Home** tab makes it and opens it), with a folder for
+each mod, and put the files in it as they are in `Media`:
+
+```
+mods\My mod\Media\Movie\d3logo.wmv
+```
+
+Only files the game already has can be replaced. When two mods replace the same file, the last one by name
+is used; put a number in front of the names to order them. The log (`logs`, next to `onechanbara.exe`) lists
+the mods that were loaded and any file the game doesn't have. To remove a mod, take its folder out.
+
+Movies are WMV files.
+
+**Texture mods are experimental.** Most textures are inside the `.can`, `.cat` and `.bin` archives, but a mod
+only needs the ones it changes:
+
+1. Press **Export textures** on the setup's **Home** tab. It saves them all as DDS files in a `textures`
+   folder beside `Media` (about 11,400 files, 1.8 GB). Without the setup, run
+   `onechanbara.exe --export-textures=<the folder that has Media>`; it takes a few seconds and shows nothing.
+2. Edit one in a program that saves DDS, such as GIMP or Paint.NET. Keep its width, height and format: DXT3
+   (BC2) and DXT5 (BC3) can stand in for each other, and the rest, such as the characters' skin and faces,
+   are 32-bit with alpha (A8R8G8B8).
+3. Save it in the mod at the same place, in a folder named after the archive. The game reads only the `mods`
+   folder, not `textures`:
+
+```
+mods\My mod\Media\Cast\m0000010.can\body00.dds
+```
+
+The next time the game starts, it uses a copy of the archive with your texture in it. The log says why when
+one can't be used. A name with a number, such as `body00 (2).dds`, is another texture of the same name in the
+archive. In play the game shows the one without a number; give the others the same change to be sure.
+Textures of the title screen, part of the menus and the DLC costumes are not exported. The exported files are
+the game's: don't share them, only your own work.
+
+With RecompLauncher, achievements earned with a mod that replaces files count as Casual, not Ranked.
+
 ### Updates
 
 When there is a newer version of the port on GitHub, the setup and the game's launcher say *Game update
@@ -257,6 +300,8 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
 
 - **`onechanbara_manifest.toml`**: Configures the game's `setjmp`/`longjmp` behavior, allowing libjpeg's error-handling path to work correctly during startup.
 
+- **`src/mods.cpp`**: Makes the game read the files in the `mods` folder instead of its own (see *Mods*).
+- **`src/textures.cpp`**: Exports the textures in the game's archives, and puts a mod's in their place.
 - **`src/save_backup.cpp`**: Copies the saves as the game starts (see *Save backups*).
 - **`src/onechanbara_hooks.cpp`**: Contains game-specific runtime hooks and fixes:
   - Removes a no-op timer APC that accumulates during movies in ReXGlue 0.13.1.

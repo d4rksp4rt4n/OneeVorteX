@@ -11,6 +11,7 @@
 #include <rex/app/title_app.h>
 #include <rex/hid/input_system.h>
 #include <rex/kernel/heap.h>
+#include <rex/kernel/title_paths.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/logging/log_category.h>
 #include <rex/xam/achievement_manager.h>
@@ -23,8 +24,10 @@
 
 #include "generated/default/onechanbara_init.h"
 #include "launcher.h"
+#include "mods.h"
 #include "port_settings.h"
 #include "save_backup.h"
+#include "textures.h"
 
 class OnechanbaraApp : public rex::app::TitleApp {
  public:
@@ -68,6 +71,8 @@ class OnechanbaraApp : public rex::app::TitleApp {
                                     std::to_string(shadow & 0x1FFFFFFF));
         !r)
       return r;
+    modded_ = onechanbara::LoadMods(title.GetFileSystem(), title.GetTitlePaths().game_root.Get(),
+                                    REX_PATHS().user_root.Get() / "cache" / "mods") > 0;
     StartAchievements(title.GetAchievementManager());
     // The mouse camera reads the mouse's motion, which needs the pointer held in the window. From here
     // on, so that the launcher keeps its pointer. ReXGlue's own mouse stick would move the camera a
@@ -101,6 +106,7 @@ class OnechanbaraApp : public rex::app::TitleApp {
     for (const auto& a : list)
       rl_ach_native_define(a.id, a.label.c_str(), a.description.c_str(), a.gamerscore);
     if (!rl_ach_init("x360", nullptr, nullptr)) return;
+    if (modded_) rl_ach_casual("mods");  // a mod can make the game easier: not Ranked
     REXLOG_INFO("Recomp Achievements: connected, {} achievements", list.size());
     for (const auto& a : list)  // saved before this session: kept as earlier, not Ranked
       if (manager.IsUnlocked(a.id)) rl_ach_native_earlier(a.id);
@@ -123,12 +129,17 @@ class OnechanbaraApp : public rex::app::TitleApp {
 
   rex::ScopeGuard achievement_listener_;
   rex::SettingsRegistry* settings_ = nullptr;
+  bool modded_ = false;
   static constexpr std::array<rex::CLIAction, 2> kActions = {
       REX_CLI_ACTION(play, "Skips the launcher and starts the game."),
       REX_CLI_ACTION(launcher, "Opens the launcher even when it is turned off.")};
 };
 
 int OnechanbaraMain(OnechanbaraApp& app, const rex::CLIArgList& args) {
+  // For the setup: writes the game's textures as DDS files, without opening the window.
+  if (const auto root = args.Get("export-textures"))
+    return onechanbara::ExportTextures(std::filesystem::path(
+        std::u8string_view(reinterpret_cast<const char8_t*>(root->data()), root->size())));
   if (app.Init(args) && !rex::app::IsShutdownRequested()) {
     // onechanbara.show_launcher off skips it too, unless --launcher or Shift held at startup.
     bool show = !app.skip_launcher && onechanbara::Settings().show_launcher.Get();
