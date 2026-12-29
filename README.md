@@ -369,6 +369,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `0014` adds `ui.achievement_toasts` (on by default), so the game can hide ReXGlue's unlock toast while RecompLauncher shows its own.
   - `0015` adds `hid.pad_remap`, which swaps controller buttons, and lets Shift, Ctrl, Alt and the mouse wheel be used as keys. Holding one of the first three no longer stops the other keys. It also makes the stick dead zone work in every direction, and makes a locked pointer report the mouse's motion when it was outside the window at the start.
   - `0016` adds `hid.mnk_own_user`, which gives the keyboard and mouse a player of their own, with the controllers after it.
+  - `0017` lets the launcher save `hid.mnk_own_user` before it restarts the game. Without it, **PLAY** showed an error instead of starting the game.
 
 - **`config/onechanbara.toml`**: Provides the default PC configuration:
   - 3x internal rendering resolution (2160p).
