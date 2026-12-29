@@ -37,6 +37,7 @@ class Options
     public int FsrSharp = 90, CasSharp;  // percent, each upscaler keeps its own
     public int Aa;                   // 0 off, 1 FXAA, 2 FXAA extreme
     public int Fov = 100, CameraSpeed = 100;  // percent
+    public int FrameRate = 60;       // during play
     public int Monitor;              // 0 or 1 the main one, then the others in Windows' order
     public bool MuteBack;            // no sound while another window is in front
     public bool Mips = true, Vsync = true, Fullscreen = true, Spacing = true, Keyboard, Coop, Dof = true, Launcher = true, WideCamera, PullIn = true;
@@ -596,6 +597,7 @@ class Setup
         o.Vsync = Get(lines, "gpu", "vsync") != "false";
         o.Fullscreen = Get(lines, "ui", "fullscreen") != "false";
         o.Monitor = int.TryParse(Get(lines, "ui", "monitor"), out v) ? Math.Max(0, Math.Min(16, v)) : 0;
+        o.FrameRate = int.TryParse(Get(lines, "onechanbara", "frame_rate"), out v) ? Math.Max(60, Math.Min(144, v)) : 60;
         o.MuteBack = Get(lines, "apu", "mute_unfocused") == "true";
         o.Spacing = Get(lines, "onechanbara", "proportional_text") != "false";
         o.Keyboard = Get(lines, "hid", "mnk_mode") == "true";
@@ -636,6 +638,7 @@ class Setup
             Set(lines, "gpu.xenos", "swap_post_effect", "'" + new[] { "none", "fxaa", "fxaa_extreme" }[o.Aa] + "'");
             Set(lines, "ui", "fullscreen", o.Fullscreen ? "true" : "false");
             Set(lines, "ui", "monitor", o.Monitor.ToString());
+            Set(lines, "onechanbara", "frame_rate", o.FrameRate.ToString());
             Set(lines, "apu", "mute_unfocused", o.MuteBack ? "true" : "false");
             Set(lines, "onechanbara", "proportional_text", o.Spacing ? "true" : "false");
             Set(lines, "hid", "mnk_mode", o.Keyboard ? "true" : "false");

@@ -433,6 +433,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     vsync_ = Text("gpu.vsync") == "true";
     fullscreen_ = Text("ui.fullscreen") == "true";
     monitor_ = std::atoi(Text("ui.monitor").c_str());
+    frame_rate_ = std::clamp(std::atoi(Text("onechanbara.frame_rate").c_str()), 60, 144);
     quiet_ = Text("apu.mute_unfocused") == "true";
     spacing_ = Text("onechanbara.proportional_text") != "false";
     dof_ = Text("onechanbara.depth_of_field") != "false";
@@ -454,7 +455,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
       bold_ = WindowsFont("seguisb.ttf");
       fonts_loaded_ = true;
     }
-    s_ = std::clamp(io.DisplaySize.y / 780.f, 0.9f, 3.f);  // readable on big screens
+    s_ = std::clamp(io.DisplaySize.y / 850.f, 0.9f, 3.f);  // readable on big screens
     // A dark backdrop with a faint red glow at the bottom, behind the panel.
     ImGui::GetBackgroundDrawList()->AddRectFilledMultiColor(
         {0, 0}, io.DisplaySize, ImGui::GetColorU32(Rgb(14, 11, 16)), ImGui::GetColorU32(Rgb(14, 11, 16)),
@@ -472,11 +473,22 @@ class LauncherDialog final : public rex::ui::DialogBase {
                  ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
                      ImGuiWindowFlags_NoSavedSettings);  // height 0: fits the content
     const bool busy = game_job_.busy || dlc_job_.busy;
+    // Only the options scroll when they don't fit: Quit, PLAY and an error always show.
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float footer = 48 * s_ + 2 * st.ItemSpacing.y +
+                         (error_.empty() ? 0 : ImGui::GetTextLineHeight() + st.ItemSpacing.y);
+    ImGui::SetNextWindowSizeConstraints(
+        {0, 0}, {FLT_MAX, io.DisplaySize.y - 42 - 2 * st.WindowPadding.y - footer});
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
+    ImGui::BeginChild("##options", {0, 0},
+                      ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened);
+    ImGui::PopStyleColor();
     DrawHeader();
     DrawUpdate(busy);
     DrawGameData(busy);
     DrawDlc(busy);
     DrawGraphics();
+    ImGui::EndChild();
     DrawFooter(busy);
     ImGui::End();
     ImGui::PopFont();
@@ -664,6 +676,15 @@ class LauncherDialog final : public rex::ui::DialogBase {
     ImGui::PushTextWrapPos(0);
     ImGui::TextColored(kDim, "1440p runs best in big fights; 4K also sharpens distant textures.");
     ImGui::PopTextWrapPos();
+    ImGui::SetNextItemWidth(150 * s_);
+    if (ImGui::BeginCombo("Frame rate", std::format("{} FPS", frame_rate_).c_str())) {
+      for (const int rate : {60, 120, 144})
+        if (ImGui::Selectable(std::format("{} FPS", rate).c_str(), rate == frame_rate_))
+          frame_rate_ = rate;
+      ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("Experimental above 60, the game's own. Menus and story scenes stay at 60.\n"
+                          "Needs a screen and a graphics card that can keep up.");
     static constexpr const char* kAniso[] = {"Game default", "Off", "1x", "2x", "4x", "8x", "16x"};
     int aniso_index = aniso_ + 1;
     ImGui::SetNextItemWidth(150 * s_);
@@ -855,6 +876,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
         !Set("gpu.vsync", vsync_ ? "true" : "false") ||
         !Set("ui.fullscreen", fullscreen_ ? "true" : "false") ||
         !Set("ui.monitor", std::to_string(monitor_)) ||
+        !Set("onechanbara.frame_rate", std::to_string(frame_rate_)) ||
         !Set("apu.mute_unfocused", quiet_ ? "true" : "false") ||
         !Set("onechanbara.proportional_text", spacing_ ? "true" : "false") ||
         !Set("onechanbara.depth_of_field", dof_ ? "true" : "false") ||
@@ -883,7 +905,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
   std::vector<Package> packages_;
   Job game_job_, dlc_job_;
   int scale_ = 2, aniso_ = 5, upscale_ = 0, aa_ = 0, fsr_sharpness_ = 90, cas_sharpness_ = 0,
-      fov_ = 100, camera_speed_ = 100, monitor_ = 0;
+      fov_ = 100, camera_speed_ = 100, monitor_ = 0, frame_rate_ = 60;
   bool mips_ = true, vsync_ = true, fullscreen_ = true, spacing_ = true, dof_ = true,
        wide_camera_ = false, pull_in_ = true, keyboard_ = false, apart_ = false, quiet_ = false,
        show_launcher_ = true;

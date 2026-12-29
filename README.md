@@ -34,7 +34,7 @@ performance optimizations, and PC-specific quality-of-life features.
 - **Adjustable field of view:** From 50% to 150% of the game's own view.
 - **Adjustable camera speed:** The right stick turns the camera at 50% to 200% of the game's own speed.
 - **Wider camera range (optional):** The camera can go higher, for a view from above, and lower, moving closer to look up at the character.
-- **Camera in tight places:** Next to walls and fences the camera moves closer to the character, so it can turn all the way around instead of getting stuck.
+- **Camera in tight places:** Next to walls and fences the camera moves closer to the character, so it can turn all the way around instead of getting stuck. Raised high, it no longer goes through the walls of a room.
 
 ### Controls
 - **Mouse camera:** The mouse turns the camera directly, as in other PC games, with adjustable sensitivity.
@@ -46,6 +46,9 @@ performance optimizations, and PC-specific quality-of-life features.
 ### Performance Improvements
 - **Consistent 60 FPS:** Improved frame pacing eliminates accumulated
   timer delays, maintaining the game's intended 60 FPS update rate.
+- **120 and 144 FPS (experimental):** The **Frame rate** option raises the frame rate during play
+  without speeding the game up. Menus and story scenes stay at 60. If something moves too fast or
+  too slowly above 60, please report it.
 - **Faster high resolutions:** The SDK no longer copies each frame tile into the
   buffer the game is about to clear. At 2160p this saves about 2.6 ms of GPU
   time per frame: about 59 FPS instead of 52 on an RTX 4070 SUPER.
@@ -160,6 +163,7 @@ The options are on the **Settings** tab; resolution, fullscreen and VSync are on
 | Option | |
 |---|---|
 | Resolution | Internal resolution: 720p (original), 1440p or 4K. With fullscreen the picture is scaled to your screen, so 1440p also looks sharper on a 1080p monitor. |
+| Frame rate | Frames per second during play: 60 (original), 120 or 144. Experimental above 60; menus and story scenes stay at 60. Your screen and graphics card have to keep up, and VSync limits it to your screen's rate. |
 | Texture filtering | Anisotropic filtering, or the game's own. |
 | Upscaling | How the picture is scaled to your screen: Bilinear, AMD FSR 1 or AMD CAS. |
 | Sharpness | Sharpening of FSR 1 (90% is AMD's default) or CAS. |
@@ -338,6 +342,10 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - Removes a no-op timer APC that accumulates during movies in ReXGlue 0.13.1.
   - Guards against a movie-skip race condition.
   - Fixes a deadlock between the main and loading screen threads that could leave a black screen when a movie started.
+  - Fixes the original game leaving a thread and its open files behind each time a level ended or restarted.
+  - Keeps the game's arc-cosine from returning invalid numbers when rounding goes just above 1.
+  - Fixes the original game's horizontal lines across blur, slash and splash effects.
+  - Fixes holes in a character that fades out close to the camera.
   - Skips the original Xbox 360 storage-device selection screen.
   - Optimizes DLC scanning to avoid unnecessary repeated checks and loading screens.
   - Adds a QUIT option to the main menu, allowing the game to exit normally, and centres the menu.
@@ -347,10 +355,11 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `onechanbara.camera_speed` changes how fast the right stick turns the camera.
   - `onechanbara.mouse_camera` turns and tilts the camera by as much as the mouse moves, and `onechanbara.mouse_sensitivity` sets how much.
   - `onechanbara.wide_camera_range` raises and lowers the camera's height limits, and moves it in as it is lowered, and tilts it as fast as it turns.
-  - `onechanbara.camera_pull_in` moves the camera in to where no wall is in between, where the game cancels the turn or swings the camera away.
+  - `onechanbara.camera_pull_in` moves the camera in to where no wall is in between, where the game cancels the turn or swings the camera away. It also keeps a high camera on this side of the stage's walls; low fences it still looks over.
   - Loads and saves with the one profile there is, whichever controller player 1 pressed Start on. The game looks for one on that controller, and said to sign in when it was not the first.
   - Fills the open top of the sky in chapter 11 and at the start of chapter 12 with cloud grey instead of black.
   - Fixes frame-timing issues caused by Windows timer wake-up latency, maintaining consistent 60 FPS pacing.
+  - Adds the frame rate option: lets the game's own time step go below a 60th of a second, and scales what still counts frames, such as hair, cloth, sword trails and vibration.
 
 - **`patches/`**: Contains patches to the ReXGlue SDK:
   - `0001` adds `gpu.xenos.generate_missing_mips`, which generates missing mipmaps for the game's DXT textures, reducing shimmering and visual noise on distant surfaces.

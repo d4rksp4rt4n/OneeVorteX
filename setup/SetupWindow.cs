@@ -431,6 +431,7 @@ partial class SetupWindow
         }
     }
 
+    static readonly int[] FrameRates = { 60, 120, 144 };
     void ShowOptions()
     {
         var o = setup.Options;
@@ -442,6 +443,7 @@ partial class SetupWindow
         Get<Slider>("Filter").Value = o.Filter;
         Get<Slider>("Fov").Value = o.Fov;
         Get<Slider>("Speed").Value = o.CameraSpeed;
+        foreach (int rate in FrameRates) Turn("Fps" + rate, o.FrameRate == rate);
         ShowMonitors(o.Monitor);
         Turn("Mute", o.MuteBack); Turn("Full", o.Fullscreen); Turn("Vsync", o.Vsync); Turn("Mips", o.Mips); Turn("Dof", o.Dof);
         Turn("Spacing", o.Spacing); Turn("Wide", o.WideCamera); Turn("PullIn", o.PullIn); Turn("Keyboard", o.Keyboard); Turn("Coop", o.Coop); Turn("GameLauncher", o.Launcher);
@@ -490,6 +492,7 @@ partial class SetupWindow
         o.Filter = (int)Math.Round(Get<Slider>("Filter").Value);
         o.Fov = (int)Math.Round(Get<Slider>("Fov").Value);
         o.CameraSpeed = (int)Math.Round(Get<Slider>("Speed").Value);
+        foreach (int rate in FrameRates) if (On("Fps" + rate)) o.FrameRate = rate;  // none: another one from the file, kept
         int monitor = Get<Panel>("Monitors").Children.OfType<RadioButton>().ToList().FindIndex(b => b.IsChecked == true) + 1;
         if (monitor > 1 || o.Monitor > 1) o.Monitor = monitor;
         o.MuteBack = On("Mute"); o.Fullscreen = On("Full"); o.Vsync = On("Vsync"); o.Mips = On("Mips"); o.Dof = On("Dof");

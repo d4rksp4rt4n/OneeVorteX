@@ -386,6 +386,16 @@
                   <RadioButton Style="{StaticResource Seg}" x:Name="Res4K" GroupName="scale" Content="4K"/>
                 </UniformGrid>
               </Border>
+              <DockPanel Margin="0,8,0,0" Tag="Frames per second in play. Experimental above 60; menus and story scenes stay at 60.">
+                <TextBlock Text="Frame rate" Width="70" VerticalAlignment="Center"/>
+                <Border Background="#18141B" CornerRadius="6" Padding="3">
+                  <UniformGrid Rows="1">
+                    <RadioButton Style="{StaticResource Seg}" x:Name="Fps60" GroupName="fps" Content="60"/>
+                    <RadioButton Style="{StaticResource Seg}" x:Name="Fps120" GroupName="fps" Content="120"/>
+                    <RadioButton Style="{StaticResource Seg}" x:Name="Fps144" GroupName="fps" Content="144"/>
+                  </UniformGrid>
+                </Border>
+              </DockPanel>
               <CheckBox x:Name="Full" Content="Fullscreen" Margin="0,8,0,0" Tag="Fill the screen instead of a window."/>
               <CheckBox x:Name="Vsync" Content="VSync" Tag="Wait for the screen: no tearing."/>
               <DockPanel x:Name="MonitorRow" Margin="0,6,0,0" Tag="The monitor the game opens on.">

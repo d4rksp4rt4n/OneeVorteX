@@ -52,6 +52,16 @@
       "defaults": { "gpu/resolution_scale_x": "2", "gpu/resolution_scale_y": "2" }
     },
     {
+      "id": "frame_rate", "label": "Frame rate", "group": "Display",
+      "help": "Frames per second in play. Experimental above 60, the game's own; menus and story scenes stay at 60.",
+      "choices": [
+        { "label": "60", "set": { "onechanbara/frame_rate": "60" } },
+        { "label": "120 (experimental)", "set": { "onechanbara/frame_rate": "120" } },
+        { "label": "144 (experimental)", "set": { "onechanbara/frame_rate": "144" } }
+      ],
+      "defaults": { "onechanbara/frame_rate": "60" }
+    },
+    {
       "id": "fullscreen", "label": "Fullscreen", "group": "Display",
       "choices": [
         { "label": "On", "set": { "ui/fullscreen": "true" } },

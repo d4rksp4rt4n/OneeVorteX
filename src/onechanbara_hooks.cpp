@@ -1,5 +1,6 @@
 // onechanbara - ReXGlue Recompiled Project
 
+#include <array>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -23,15 +24,52 @@
 #include "port_settings.h"
 #include "translation.h"
 
+// onechanbara.frame_rate: the game measures its own frame rate and scales most of its movement by a
+// step, 60 / FPS (at 0x8627987C, read in about 700 places), but never lets it go below 1, so on its
+// own it only runs faster past 60. Let the step go lower and tick faster. Menus, pauses, loading and
+// story scenes count frames instead: they stay at 60, and only updates of the gameplay camera ask for
+// the faster ticks. What still counts frames during play is adjusted further down, by FrameShare() or
+// on whole 60ths of a second.
+namespace {
+std::atomic<int> frame_rate{60};       // the setting
+std::atomic<bool> in_play{false};      // the main loop is in play, not in a title card or a menu
+std::atomic<int> play_ticks{0};        // ticks left at that rate, renewed by the gameplay camera
+std::atomic<bool> fast_tick{false};    // this one is
+std::atomic<float> frame_share{1};     // of a 60th of a second this update covers, 1 at most
+std::atomic<bool> frame_whole{true};   // a whole 60th has passed since the last update that had one
+constexpr u32 kFrameStep = 0x8627987C;
+
+float FrameShare() { return frame_share.load(std::memory_order_relaxed); }
+bool FrameWhole() { return frame_whole.load(std::memory_order_relaxed); }
+u32 LoadGuest32(const u8* base, u32 addr) {
+  const u8* p = base + addr;
+  return u32(p[0]) << 24 | u32(p[1]) << 16 | u32(p[2]) << 8 | p[3];
+}
+void StoreGuestF32(u8* at, float value) {
+  u32 bits;
+  std::memcpy(&bits, &value, 4);
+  for (int i = 0; i < 4; ++i) at[i] = static_cast<u8>(bits >> (24 - 8 * i));
+}
+}  // namespace
+
 // Frame pacing: the frame tick (sub_82627B00, run by the game's tick thread) re-arms a one-shot
 // timer for 1/60 s *after* each tick and then releases the main loop's frame semaphore. So every
 // frame also pays the host's timer wake-up latency (~0.8 ms), which settles at 17.5 ms frames,
 // 57 FPS. Hand the timer the time left to a fixed schedule instead, so latency doesn't accumulate.
 // Ticks stay at least a period minus 1 ms apart (enough to absorb the latency): the console never
 // ticks closer than a period, and a late tick restarts the schedule instead of bursting to catch up.
-// Limitation: game logic advances a fixed step per tick, so a faster tick only speeds the game up;
-// 120 FPS would need the update/render split plus interpolation.
-REX_MIDASM_HOOK(FrameTickSchedule, (PPCRegister& r4)) {
+REX_MIDASM_HOOK(FrameTickSchedule, (PPCContext& c, u8* r13_host, PPCRegister& r4)) {
+  const int rate = frame_rate;
+  const bool fast = rate > 60 && r4.s64 > 0 && play_ticks > 0;
+  if (fast) {
+    --play_ticks;
+    r4.s64 = 10'000'000 / rate;
+  } else if (fast_tick) {  // back to 60: the game sets the step only during play
+    StoreGuestF32(r13_host - c.r13.u32 + kFrameStep, 1);
+    frame_share = 1;
+    frame_whole = true;
+  }
+  fast_tick = fast;
   if (r4.s64 <= 0) return;  // the game's own no-wait mode
   using Clock = std::chrono::steady_clock;
   using std::chrono::milliseconds, std::chrono::nanoseconds;
@@ -47,7 +85,185 @@ REX_MIDASM_HOOK(FrameTickSchedule, (PPCRegister& r4)) {
   }
   r4.s64 = due.count() / 100;
 }
-REX_MIDASM_AT(FrameTickSchedule, 0x82627B50, before, r4);
+REX_MIDASM_AT(FrameTickSchedule, 0x82627B50, before, ctx, r13, r4);
+
+// The state of the main loop, at the start of each update: 6 is play, 5 the chapter's title card.
+REX_MIDASM_HOOK(PlayState, (PPCRegister& r7)) {
+  in_play = r7.u32 == 6;
+  if (!in_play) play_ticks = 0;
+}
+REX_MIDASM_AT(PlayState, 0x8228C9AC, before, r7);
+
+// f1 is the step the game measured; it has stored it (r17 + 0x1A98C) only if it is above 1.
+REX_MIDASM_HOOK(FrameStep, (void* r17, PPCRegister& f1)) {
+  static float passed = 0;
+  static float ahead = 0;  // steps given beyond the time that passed: uneven ticks must not add up
+  const int rate = frame_rate;
+  if (rate <= 60) return;
+  const bool fast = fast_tick;
+  const float least = fast ? 60.0f / rate : 1.0f;
+  const float due = static_cast<float>(f1.f64) - (fast ? ahead : 0);
+  const float step = std::max(due, least);
+  ahead = std::min(step - due, least);
+  StoreGuestF32(static_cast<u8*>(r17) + 0x1A98C, step);
+  passed += step;
+  frame_whole = passed >= 1;
+  passed -= std::floor(passed);
+  frame_share = std::min(step, 1.0f);
+}
+REX_MIDASM_AT(FrameStep, 0x8228D460, before, r17, f1);
+
+// What counts frames instead of using the step: counters move on whole 60ths only (undone here before
+// the game adds or takes 1; a countdown that has ended goes on as it would), distances and limits a frame shrink with the share.
+REX_MIDASM_HOOK(HoldCountdown, (PPCRegister& r)) { if (!FrameWhole() && r.s32 > 0) ++r.s64; }
+REX_MIDASM_HOOK(HoldCounter, (PPCRegister& r)) { if (!FrameWhole()) --r.s64; }
+REX_MIDASM_HOOK(ShareOfFrame, (PPCRegister& f)) { f.f64 = static_cast<float>(f.f64 * FrameShare()); }
+REX_MIDASM_AT(HoldCountdown, 0x821A91CC, before, r11);  // vibration
+REX_MIDASM_AT(HoldCountdown, 0x822C40C8, before, r11);  // cooldowns
+REX_MIDASM_AT(HoldCountdown, 0x822C4114, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x822C4160, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x8222E2FC, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x821C7A34, before, r10);  // before an enemy's next move
+REX_MIDASM_AT(HoldCountdown, 0x82222604, before, r11);
+REX_MIDASM_AT(HoldCounter, 0x822A17CC, before, r11);   // an effect every 30 ticks
+REX_MIDASM_AT(ShareOfFrame, 0x822F1510, before, f13);  // time the player has done nothing
+// A wobble: f13 is both what its angle, f7, gains a tick and its size, so take the rest off the angle
+REX_MIDASM_HOOK(WobbleAngle, (PPCRegister& f7, PPCRegister& f13)) {
+  f7.f64 = static_cast<float>(f7.f64 - f13.f64 * (1 - FrameShare()));
+}
+REX_MIDASM_AT(WobbleAngle, 0x823E7460, before, f7, f13);
+// How long enemies wait, chase or keep an attack up, 40 to 600 ticks at a time
+REX_MIDASM_AT(HoldCountdown, 0x82249154, before, r10);
+REX_MIDASM_AT(HoldCountdown, 0x82249408, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x822496D8, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x8224EABC, before, r10);
+REX_MIDASM_AT(HoldCountdown, 0x8224EB24, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x8224ED20, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x8224F000, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x82251174, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x822539E8, before, r10);
+REX_MIDASM_AT(HoldCountdown, 0x82253B24, before, r9);
+REX_MIDASM_AT(HoldCountdown, 0x82253D28, before, r10);
+REX_MIDASM_AT(HoldCountdown, 0x82253E08, before, r8);
+REX_MIDASM_AT(HoldCountdown, 0x82253F74, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x82253FE0, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x822635B4, before, r10);
+REX_MIDASM_AT(HoldCountdown, 0x8226361C, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x82263B0C, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x82263B60, before, r9);
+REX_MIDASM_AT(HoldCountdown, 0x82263BC4, before, r9);
+REX_MIDASM_AT(HoldCountdown, 0x82263E2C, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x822640AC, before, r10);
+REX_MIDASM_AT(HoldCountdown, 0x82264268, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x82264480, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x82266C28, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x82266C80, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x8226E56C, before, r10);
+REX_MIDASM_AT(HoldCountdown, 0x8226E5D4, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x8226E74C, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x8226E7C0, before, r10);
+REX_MIDASM_AT(HoldCountdown, 0x8226E9DC, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x8226EB00, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x8226EC8C, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x8226EFA4, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x8226FE78, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x82222598, before, r10);  // how long a new path point has to hold
+REX_MIDASM_AT(HoldCountdown, 0x82222BDC, before, r11);
+REX_MIDASM_AT(HoldCounter, 0x82222BA0, before, r11);
+REX_MIDASM_AT(HoldCounter, 0x82222C50, before, r11);
+REX_MIDASM_AT(HoldCounter, 0x8222253C, before, r10);
+REX_MIDASM_AT(HoldCountdown, 0x821CF184, before, r8);   // the dead dissolving
+REX_MIDASM_AT(HoldCountdown, 0x821DF7CC, before, r11);  // and sinking
+REX_MIDASM_AT(HoldCountdown, 0x8227D184, before, r11);
+REX_MIDASM_AT(HoldCountdown, 0x8229166C, before, r11);  // camera
+REX_MIDASM_AT(HoldCountdown, 0x82294ED0, before, r11);  // camera
+REX_MIDASM_AT(HoldCountdown, 0x82294EE4, before, r11);
+REX_MIDASM_AT(HoldCounter, 0x8236159C, before, r11);    // radar pulse
+REX_MIDASM_AT(HoldCounter, 0x82298A20, before, r10);    // light pulse and pattern
+REX_MIDASM_AT(HoldCounter, 0x82298A48, before, r10);
+REX_MIDASM_AT(ShareOfFrame, 0x822FAEFC, before, f29);   // enemies turning their heads
+REX_MIDASM_AT(ShareOfFrame, 0x82233450, before, f31);   // an enemy's timer
+REX_MIDASM_AT(ShareOfFrame, 0x822647B4, before, f0);    // an enemy's animation, two frames a tick
+REX_MIDASM_AT(ShareOfFrame, 0x822647E4, before, f31);
+REX_MIDASM_AT(ShareOfFrame, 0x822648F8, before, f0);
+REX_MIDASM_AT(ShareOfFrame, 0x82264928, before, f31);
+REX_MIDASM_AT(ShareOfFrame, 0x82264ACC, before, f30);
+REX_MIDASM_AT(ShareOfFrame, 0x821DF824, before, f31);   // the dead sinking
+REX_MIDASM_AT(ShareOfFrame, 0x8227D1DC, before, f31);
+REX_MIDASM_AT(ShareOfFrame, 0x822C70C0, before, f13);   // chapter 19's moving light
+REX_MIDASM_AT(ShareOfFrame, 0x822C70D8, before, f8);
+REX_MIDASM_AT(ShareOfFrame, 0x822C70E0, before, f7);
+REX_MIDASM_AT(ShareOfFrame, 0x822C70E4, before, f5);
+REX_MIDASM_AT(ShareOfFrame, 0x82286494, before, f0);    // sound fading in and out
+REX_MIDASM_AT(ShareOfFrame, 0x822864D4, before, f0);
+REX_MIDASM_AT(ShareOfFrame, 0x822BDAD8, before, f12);   // orbs falling and bobbing
+REX_MIDASM_AT(ShareOfFrame, 0x822BDB38, before, f0);
+REX_MIDASM_AT(ShareOfFrame, 0x822BC64C, before, f12);
+REX_MIDASM_AT(ShareOfFrame, 0x822C0B8C, before, f12);
+REX_MIDASM_AT(ShareOfFrame, 0x822BD000, before, f12);
+REX_MIDASM_AT(ShareOfFrame, 0x822BBC2C, before, f12);
+REX_MIDASM_AT(ShareOfFrame, 0x822C026C, before, f12);
+REX_MIDASM_AT(ShareOfFrame, 0x822BC6B4, before, f0);
+REX_MIDASM_AT(ShareOfFrame, 0x822C0BF4, before, f0);
+REX_MIDASM_AT(ShareOfFrame, 0x822BD060, before, f0);
+REX_MIDASM_AT(ShareOfFrame, 0x822BBC94, before, f0);
+REX_MIDASM_AT(ShareOfFrame, 0x822C02D0, before, f0);
+
+// Sword trails (sub_8219C908) keep one sample a frame: add one, and shrink a finished trail, on whole
+// 60ths, and in between only move the newest one along with the blade.
+REX_MIDASM_HOOK(TrailTime, (PPCRegister& r7)) { if (!FrameWhole()) ++r7.s64; }
+REX_MIDASM_HOOK(TrailGrow, (PPCRegister& r11)) { if (!FrameWhole() && r11.s32 > 0) --r11.s64; }
+REX_MIDASM_HOOK(TrailShift, (PPCRegister& r11)) { if (!FrameWhole()) r11.s64 = 1; }
+REX_MIDASM_HOOK(TrailShrink, (PPCRegister& r11)) { if (!FrameWhole()) r11.s64 = 0; }
+REX_MIDASM_AT(TrailTime, 0x8219C9A4, before, r7);
+REX_MIDASM_AT(TrailGrow, 0x8219C9B0, before, r11);
+REX_MIDASM_AT(TrailShift, 0x8219C9E8, before, r11);
+REX_MIDASM_AT(TrailShrink, 0x8219CC80, before, r11);
+
+// Hair (sub_822AB6E0) and cloth (sub_822ACB80) move their points by a velocity a frame (+16), damped
+// at the start and the end, with wind and gravity added on. Keep that velocity as one a 60th: shared
+// out at the start, wind and gravity by the square of the share, and made whole again at the end.
+REX_MIDASM_HOOK(ClothDamp, (PPCRegister& f)) {
+  if (const float s = FrameShare(); s < 1) f.f64 = static_cast<float>(std::pow(f.f64, s) * s);
+}
+REX_MIDASM_HOOK(ClothForce, (PPCVRegister& v)) {
+  if (const float s = FrameShare(); s < 1) for (float& f : v.f32) f *= s * s;
+}
+REX_MIDASM_HOOK(ClothKeep, (PPCVRegister& v)) {
+  if (const float s = FrameShare(); s < 1) for (float& f : v.f32) f = std::pow(f, s) / s;
+}
+// The points that touched something skip that end.
+REX_MIDASM_HOOK(ClothTouched, (void* point, PPCRegister& touched)) {
+  const float s = FrameShare();
+  if (s == 1 || touched.u32 == 0) return;
+  u8* velocity = static_cast<u8*>(point) + 16;
+  for (int i = 0; i < 12; i += 4) {
+    const u32 bits = LoadGuest32(velocity, i);
+    float f;
+    std::memcpy(&f, &bits, 4);
+    StoreGuestF32(velocity + i, f / s);
+  }
+}
+REX_MIDASM_AT(ClothDamp, 0x822AB79C, before, f13);
+REX_MIDASM_AT(ClothDamp, 0x822AB7F0, before, f8);
+REX_MIDASM_AT(ClothDamp, 0x822AB814, before, f0);
+REX_MIDASM_AT(ClothForce, 0x822AB834, before, v59);
+REX_MIDASM_AT(ClothForce, 0x822AB854, before, v10);
+REX_MIDASM_AT(ClothTouched, 0x822ABB7C, before, r10, r6);
+REX_MIDASM_AT(ClothKeep, 0x822ABBAC, before, v40);
+REX_MIDASM_AT(ClothDamp, 0x822ACC60, before, f13);
+REX_MIDASM_AT(ClothDamp, 0x822ACCB4, before, f9);
+REX_MIDASM_AT(ClothDamp, 0x822ACCD8, before, f3);
+REX_MIDASM_AT(ClothForce, 0x822ACCFC, before, v56);
+REX_MIDASM_AT(ClothForce, 0x822ACD00, before, v58);
+REX_MIDASM_AT(ClothDamp, 0x822ACD58, before, f11);
+REX_MIDASM_AT(ClothDamp, 0x822ACD84, before, f8);
+REX_MIDASM_AT(ClothDamp, 0x822ACDA4, before, f5);
+REX_MIDASM_AT(ClothForce, 0x822ACDC0, before, v46);
+REX_MIDASM_AT(ClothTouched, 0x822AD6BC, before, r9, r5);
+REX_MIDASM_AT(ClothKeep, 0x822AD6EC, before, v49);
+REX_MIDASM_AT(ClothTouched, 0x822AD71C, before, r9, r4);
+REX_MIDASM_AT(ClothKeep, 0x822AD754, before, v41);
 
 // NaN world position crash: sub_822B6538 samples a 3-byte-per-texel map (ground lighting) at an
 // object's X/Z. Its range checks use bge/bgt, which a NaN passes, then fctiwz(NaN) = INT_MIN
@@ -165,6 +381,8 @@ rex::Result<void> RegisterSettings(rex::SettingsRegistry& registry) {
   static auto bound = Settings().proportional_text.Bind([](const bool& on) { proportional_text = on; });
   static auto fov = Settings().fov_scale.Bind(
       [](const i32& percent) { fov_scale = std::clamp(percent, 50, 150) / 100.0f; });
+  static auto rate = Settings().frame_rate.Bind(
+      [](const i32& fps) { frame_rate = std::clamp(fps, 60, 144); });
   static auto turn = Settings().camera_speed.Bind(
       [](const i32& percent) { camera_speed = std::clamp(percent, 50, 200) / 100.0f; });
   static auto wide = Settings().wide_camera_range.Bind([](const bool& on) { wide_camera_range = on; });
@@ -237,10 +455,6 @@ REX_MIDASM_AT(KeepDlcScan, 0x82297958, before, 0x8229795C, ctx);
 namespace {
 // Guest memory from any register that holds a guest address and its host translation.
 const u8* GuestBase(const void* host, u32 guest) { return static_cast<const u8*>(host) - guest; }
-u32 LoadGuest32(const u8* base, u32 addr) {
-  const u8* p = base + addr;
-  return u32(p[0]) << 24 | u32(p[1]) << 16 | u32(p[2]) << 8 | p[3];
-}
 constexpr u32 kDlcScanner = 0x87EC0DA0;  // sub_82362938's state: +0 step, +48 kept scan
 }  // namespace
 
@@ -914,7 +1128,7 @@ constexpr float kMouseTurn = 0.0015f;  // radians per mouse count
 const void* mouse_camera = nullptr;    // that camera, once it has been updated
 float mouse_turn = 0;                  // still to be made: the game skips the turn in some updates
 float mouse_reach = 0;                 // how far the mouse moves the camera in this update
-int turn_age = 0;                      // updates since that turn came in
+int turn_age = 0;                      // updates since that turn came in; it lasts 3 at 60 FPS
 
 // The CAMERA line of the game's options: with 0, holding the stick right or up looks right or up.
 bool CameraReversed(const u8* base) { return LoadGuest32(base, 0x86279854) != 0; }
@@ -925,7 +1139,7 @@ void MoveByMouse(void* camera, const u8* base) {
   if (ControllerOf(CameraOf(camera, base), base) != 0) return;
   mouse_camera = camera;
   mouse_reach = 0;
-  if (++turn_age > 3) mouse_turn = 0;
+  if (++turn_age * FrameShare() > 3) mouse_turn = 0;
   auto* input = REX_INTERFACE(rex::hid::IInputSystem);
   if (!input || input->GetPointerModeToApply() != rex::PointerMode::kLocked) return;
   const rex::PointerDelta moved = input->TakeMotion();
@@ -959,8 +1173,9 @@ namespace {
 constexpr float kNearest = 90;      // the camera stays this far even with a wall closer than that
 constexpr float kLooksOver = 160, kAbove = 240;  // heights where walls start to matter less, and stop to
 constexpr float kWallMargin = 10;   // kept free behind the camera
-constexpr float kPullIn = 0.2f;    // of the way left, a frame
-constexpr float kLetOut = 0.015f;   // of the full distance, a frame
+constexpr float kClosest = 40;      // to the point looked at, with a wall the camera can't look over
+constexpr float kPullIn = 0.2f;     // of the way left, a 60th of a second
+constexpr float kLetOut = 0.015f;   // of the full distance, a 60th
 
 struct Boom {
   float length = 0;
@@ -1008,6 +1223,34 @@ float FreeLength(PPCContext& c, u8* base, void* camera, float x, float z, float 
   return std::clamp(least - kWallMargin, nearest, full);
 }
 
+// The share of the way from one point to another that the stage's walls, floors and ceilings leave clear. The map
+// above has no heights for walls; this is the game's test for sparks where a sword hits the stage. It reports
+// any hit, not the nearest one, so ask again up to that hit.
+float ClearShare(PPCContext& c, u8* base, u32 map, const float (&from)[3], const float (&to)[3]) {
+  if (!LoadGuest32(base, map + 0x4432C)) return 1;  // the stage has no such mesh
+  const u32 line = (c.r1.u32 - 0x100) & ~0xFu, normal = line + 32, hit = line + 48;  // in the room Call leaves
+  float way[3], length = 0, share = 1;
+  for (int i = 0; i < 3; ++i) {
+    way[i] = to[i] - from[i];
+    length += way[i] * way[i];
+    StoreF32(base + line, 4 * i, from[i]);
+  }
+  StoreF32(base + line, 12, 1);
+  StoreF32(base + line, 28, 1);
+  if (length < 1) return 1;
+  for (int tries = 0; tries < 12; ++tries) {
+    for (int i = 0; i < 3; ++i) StoreF32(base + line, 16 + 4 * i, from[i] + way[i] * share);
+    c.r3.u64 = map, c.r4.u64 = line, c.r5.u64 = normal, c.r6.u64 = hit;
+    quit_menu::Call(c, base, sub_8227F4F0);
+    if (c.r3.u32 == 0) break;
+    float along = 0;
+    for (int i = 0; i < 3; ++i) along += (LoadF32(base + hit, 4 * i) - from[i]) * way[i];
+    share = std::clamp(along / length - 0.001f, 0.0f, share);
+    if (share == 0) break;
+  }
+  return share;
+}
+
 void PullIn(PPCContext& c, u8* base, void* camera, float turn) {
   using Clock = std::chrono::steady_clock;
   const u8* target = base + LoadGuest32(static_cast<const u8*>(camera), 544) + 16;
@@ -1016,21 +1259,32 @@ void PullIn(PPCContext& c, u8* base, void* camera, float turn) {
   if (!(now_at > 1) || !(full > 1)) return;
   x /= now_at, z /= now_at;
   const float s = std::sin(turn), co = std::cos(turn);
-  const float free = FreeLength(c, base, camera, z * s + x * co, z * co - x * s, full);
+  const float to_x = z * s + x * co, to_z = z * co - x * s;
+  float free = FreeLength(c, base, camera, to_x, to_z, full);
+  // The camera sits on the line from the point it looks at to its full distance: end that before a real wall.
+  const float height = LoadF32(camera, 556), aim = LoadF32(camera, 576);
+  const float feet[3] = {LoadF32(target, 0), LoadF32(target, 4), LoadF32(target, 8)};
+  const float arm = std::hypot(full, height - aim);
+  const float clear = ClearShare(c, base, LoadGuest32(static_cast<const u8*>(camera), 548),
+                                 {feet[0], feet[1] + aim, feet[2]},
+                                 {feet[0] + to_x * full, feet[1] + height, feet[2] + to_z * full});
+  const float wall = clear == 1 ? full : full * std::clamp(clear - kWallMargin / arm, std::min(kClosest / arm, 1.0f), 1.0f);
+  free = std::min(free, wall);
 
   Boom& boom = booms[CameraOf(camera, base)];
   const auto now = Clock::now();
   boom.resumed = now - boom.last > std::chrono::milliseconds(100);
   boom.last = now;
   const float before = boom.resumed ? std::min(now_at, 2 * full) : boom.length;
-  boom.length = free < before ? std::max(free, before - std::max((before - free) * kPullIn, 1.0f))
-                              : std::min(free, before + full * kLetOut);
+  const float share = FrameShare(), nearer = (before - free) * (1 - std::pow(1 - kPullIn, share));
+  boom.length = free < before ? std::max(free, before - std::max(nearer, share))
+                              : std::min(free, before + full * kLetOut * share);
+  boom.length = std::min(boom.length, wall);  // at once: from behind a wall there is nothing to see
   pull.on = true;
   pull.distance = full;
-  pull.height = LoadF32(camera, 556);
+  pull.height = height;
   fade_share[CameraOf(camera, base)] *= std::min(boom.length / full, 1.0f);
   // As on an arm: the height above the point looked at shrinks along, so the view keeps its tilt.
-  const float aim = LoadF32(camera, 576);
   StoreF32(camera, 552, boom.length);
   StoreF32(camera, 556, aim + (pull.height - aim) * boom.length / full);
 }
@@ -1064,7 +1318,7 @@ REX_MIDASM_BRANCH(PullInPlace, (PPCContext& c, u8* r13_host, void* r31)) {
   if (!pull.on) return false;
   Boom& boom = booms[CameraOf(r31, r13_host - c.r13.u32)];
   float& y = c.v127.f32[2];  // of the place
-  boom.rise = boom.resumed ? LoadF32(r31, 20) - y : boom.rise * 0.85f;
+  boom.rise = boom.resumed ? LoadF32(r31, 20) - y : boom.rise * std::pow(0.85f, FrameShare());
   y += boom.rise;
   return true;
 }
@@ -1085,6 +1339,7 @@ REX_MIDASM_AT(PullInTurned, 0x82294CA4, before, 0x82294CA8);
 
 REX_MIDASM_HOOK(WideCameraBegin, (void* r31, PPCContext& c, u8* r13_host)) {
   const u8* base = r13_host - c.r13.u32;
+  if (in_play) play_ticks = 3;
   float& share = fade_share[CameraOf(r31, base)];
   pull.on = false;
   share = 1;
@@ -1165,3 +1420,119 @@ REX_MIDASM_HOOK(BridgeSkyColor, (PPCContext& c, u8* r13_host)) {
   c = saved;
 }
 REX_MIDASM_AT(BridgeSkyColor, 0x82287278, before, ctx, r13);
+
+// Every restart left a thread behind, with its events and buffers: when a level ends, sub_82224980
+// tells one of the level's worker threads (sub_82224CE8) to stop, but doesn't wake it, so it
+// never looked. Wake it and wait until it is gone, as the next level reuses its lock (r31), events and
+// thread object. It can leave while it holds the lock: make that new, as the next level does anyway.
+REX_MIDASM_HOOK(StopLevelWorker, (PPCContext& c, u8* r13_host)) {
+  const u32 worker = c.r31.u32;
+  u8* base = r13_host - c.r13.u32;
+  quit_menu::Call(c, base, sub_8260E5A0);
+  const u32 last_error = c.r3.u32;  // a file being loaded would take a new one for a dirty disc
+  for (u32 event : {1076, 1148}) {
+    c.r3.u64 = worker + event;
+    quit_menu::Call(c, base, sub_82629978);  // set the event
+  }
+  // Its thread, which closes this handle itself when it ends: none or a bad one means it is gone.
+  bool gone = true;
+  if (const u32 thread = LoadGuest32(base, worker + 1084 + 4)) {
+    c.r3.u64 = thread;
+    c.r4.u64 = 5000;  // ms, it takes less than one; only so that a stuck worker can't freeze the game
+    quit_menu::Call(c, base, sub_8260F228);  // wait
+    gone = c.r3.u32 != 258;                  // timed out
+  }
+  if (gone) {
+    c.r3.u64 = worker;
+    quit_menu::Call(c, base, sub_82629AC8);  // a new lock
+  }
+  c.r3.u64 = last_error;
+  quit_menu::Call(c, base, sub_82614330);
+}
+REX_MIDASM_AT(StopLevelWorker, 0x822249B0, before, ctx, r13);
+
+// Each file the background loader (sub_82620D00) read stayed open: it forgets the handle without
+// closing it. Its twin, sub_826209C8, closes it at this same point.
+REX_MIDASM_HOOK(CloseLoadedFile, (PPCContext& c, u8* r13_host)) {
+  u8* base = r13_host - c.r13.u32;
+  c.r3.u64 = LoadGuest32(base, c.r30.u32 + 3680);
+  quit_menu::Call(c, base, sub_8260DB20);
+}
+REX_MIDASM_AT(CloseLoadedFile, 0x82620DEC, before, ctx, r13);
+
+// The game's arc-cosine (sub_821A4A20) gives NaN for anything above 1, which rounding can give for the
+// angle between two directions; as a position it can crash the game.
+REX_MIDASM_HOOK(ArcCosineRange, (PPCRegister& f1)) { f1.f64 = std::clamp(f1.f64, -1.0, 1.0); }
+REX_MIDASM_AT(ArcCosineRange, 0x821A4A20, before, f1);
+
+// The game draws a frame in three strips, one below the other. Its zoom blur (sub_823A8D90) and the glass of
+// slashes and splashes (sub_8220BB58) copy the picture and draw from the copy, all while drawing a strip. The
+// copy still had the previous frame in the strips to come, which left a line where two strips meet. So after
+// such a copy finish all the strips, then go on with the picture put back, as sub_82627EF8 and sub_826280F8 do.
+REX_MIDASM_HOOK(FinishStrips, (PPCContext& c, u8* r13_host)) {
+  constexpr u32 kDevice = 0x8823848C, kInStrips = 0x8823E4A9;
+  constexpr u32 kStates = 0x882384A8, kSampler = 0x88238610;  // what the game last set, one word each
+  constexpr u32 kStateCount = 90, kSamplerCount = 20;
+  u8* base = r13_host - c.r13.u32;
+  if (!base[kInStrips]) return;
+  const PPCContext saved = c;
+  std::array<u32, kStateCount + kSamplerCount> before;
+  for (u32 i = 0; i < before.size(); ++i) before[i] = LoadGuest32(base, kStates + 4 * i);
+  static_assert(kStates + 4 * kStateCount == kSampler);
+
+  c.r3.u64 = c.r4.u64 = 1;  // color and depth
+  quit_menu::Call(c, base, sub_82627600);
+  quit_menu::Call(c, base, sub_82627A58);  // end the strips
+  quit_menu::Call(c, base, sub_82627C18);  // and begin again
+  c.r3.u64 = LoadGuest32(base, kDevice);
+  c.r4.u64 = c.r5.u64 = 0;  // the whole view
+  c.r6.u64 = 0x3F;          // color, depth and stencil
+  c.r7.u64 = 0xFF000000;
+  c.f1.f64 = 1;  // as far as it goes
+  c.r9.u64 = c.r10.u64 = 0;
+  quit_menu::Call(c, base, sub_823FFD80);
+  c.r3.u64 = c.r4.u64 = 1;
+  quit_menu::Call(c, base, sub_82627998);  // put color and depth back
+
+  for (u32 i = 0; i < before.size(); ++i) {
+    if (LoadGuest32(base, kStates + 4 * i) == before[i] || before[i] == ~0u) continue;  // ~0: never set
+    const bool state = i < kStateCount;
+    c.r3.u64 = state ? i : 0;
+    c.r4.u64 = state ? before[i] : i - kStateCount;
+    c.r5.u64 = before[i];
+    quit_menu::Call(c, base, state ? sub_82190170 : sub_8219C7F8);
+  }
+  c = saved;
+}
+REX_MIDASM_AT(FinishStrips, 0x823A8E08, before, ctx, r13);
+REX_MIDASM_AT(FinishStrips, 0x823A8EF4, before, ctx, r13);
+
+// The effects (sub_8220BB58) make two copies in every frame, but finishing the strips takes a while. So only do it
+// after a copy that something was drawn from (sub_823F68C0 sets a texture) in the last 300 frames.
+enum : u32 { kFirstCopy, kSecondCopy, kNoCopy };
+u32 glass_copy = kNoCopy;
+u32 glass_frames[kNoCopy] = {};  // how many more to finish the strips in
+REX_MIDASM_HOOK(FinishGlassCopy, (PPCContext& c, u8* r13_host)) {
+  glass_copy = u32(c.lr) == 0x8220BF64 ? kFirstCopy : kSecondCopy;
+  if (!glass_frames[glass_copy]) return;
+  --glass_frames[glass_copy];
+  FinishStrips(c, r13_host);
+}
+REX_MIDASM_AT(FinishGlassCopy, 0x8220BF64, before, ctx, r13);
+REX_MIDASM_AT(FinishGlassCopy, 0x8220C49C, before, ctx, r13);
+REX_MIDASM_HOOK(UseGlassCopy, (PPCRegister& r5, PPCRegister& r13, u8* r13_host)) {
+  constexpr u32 kTexture = 0x8823133C;
+  if (glass_copy != kNoCopy && r5.u32 && r5.u32 == LoadGuest32(r13_host - r13.u32, kTexture))
+    glass_frames[glass_copy] = 300;
+}
+REX_MIDASM_AT(UseGlassCopy, 0x823F68C0, before, r5, r13, r13);
+REX_MIDASM_HOOK(EndGlassCopies, ()) { glass_copy = kNoCopy; }
+REX_MIDASM_AT(EndGlassCopies, 0x8220C6F4, before);
+
+// A character fading out near the camera is drawn in a pass of its own, also in three strips. After each strip
+// sub_826280F8 saves the color and clears it (0x100), but not the depth: what the strip above left there cut
+// holes in the character. Clear that too (0x200), to the 1 it already passes.
+REX_MIDASM_HOOK(ClearStripDepth, (PPCRegister& r3, PPCRegister& r4, PPCRegister& r13, u8* r13_host)) {
+  if (LoadGuest32(r13_host - r13.u32, r3.u32 + 12456)) r4.u64 |= 0x200;  // the device's depth surface
+}
+REX_MIDASM_AT(ClearStripDepth, 0x82628244, before, r3, r4, r13, r13);
