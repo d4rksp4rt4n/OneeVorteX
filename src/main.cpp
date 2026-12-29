@@ -29,6 +29,7 @@
 #include "mods.h"
 #include "port_settings.h"
 #include "save_backup.h"
+#include "shader_list.h"
 #include "textures.h"
 #include "translation.h"
 
@@ -80,6 +81,8 @@ class OnechanbaraApp : public rex::app::TitleApp {
     modded_ = onechanbara::LoadMods(title.GetFileSystem(), title.GetGuestMemory(),
                                     title.GetTitlePaths().game_root.Get(),
                                     REX_PATHS().user_root.Get() / "cache" / "mods");
+    if (auto done = onechanbara::AddKnownShaders(title.GetGuestMemory(), REX_PATHS().cache_root.Get()); !done.empty())
+      REXLOG_INFO("{}", done);
     StartAchievements(title.GetAchievementManager());
     // The mouse camera reads the mouse's motion, which needs the pointer held in the window. From here
     // on, so that the launcher keeps its pointer. ReXGlue's own mouse stick would move the camera a

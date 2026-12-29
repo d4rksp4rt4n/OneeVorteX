@@ -56,6 +56,8 @@ performance optimizations, and PC-specific quality-of-life features.
   buffers the game has just cleared or saves depth nobody reads for each pass of
   its blur. At 2160p on an RTX 4070 SUPER, fights in Ecstasy mode run at about
   60 FPS instead of 38.
+- **Less stutter when effects first appear:** The shaders the game is known to use are built while it starts,
+  instead of one by one in the middle of a fight, where each could hold the picture for up to 0.1 seconds.
 
 ### Quality of Life
 - **No storage selection prompt:** Skips the original Xbox 360 storage-device
@@ -111,8 +113,8 @@ These are examples, not guarantees: big fights, full-screen effects and split sc
 
 - There are no lower shadow or detail settings to turn down: the game has one level of quality.
 - The upscaler is FSR 1. DLSS and newer versions of FSR need motion data the game doesn't produce.
-- The first time an effect or enemy appears there can be a short stutter, while its shaders are translated.
-  They are kept on disk, so it gets better as you play.
+- The first start, and the first one after a graphics driver update, can take a few seconds longer while the
+  graphics driver builds the game's shaders.
 - Direct3D 12 is the renderer to use. The SDK's Vulkan one ran at about half the speed at 4K, and lacks the
   port's visual fixes and upscaling.
 - A renderer written for PC would be much lighter, but it means replacing how the whole game draws. This port
@@ -372,6 +374,9 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
 - **`src/translation.cpp`**: Exports the game's text, puts a translation in its place and draws the letters the
   font lacks (see *Translations*).
 - **`src/textures.cpp`**: Exports the textures in the game's archives, and puts a mod's in their place.
+- **`src/shader_list.cpp`**: Adds the shaders and pipelines the game is known to use to ReXGlue's shader cache as
+  the game starts. The shaders come from your own copy: `src/shader_list.bin` only says where they are, and is
+  made by `bench/shader_list.py`.
 - **`src/save_backup.cpp`**: Copies the saves as the game starts (see *Save backups*).
 - **`src/onechanbara_hooks.cpp`**: Contains game-specific runtime hooks and fixes:
   - Removes a no-op timer APC that accumulates during movies in ReXGlue 0.13.1.
