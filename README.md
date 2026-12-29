@@ -83,6 +83,41 @@ performance optimizations, and PC-specific quality-of-life features.
 - Optional: your DLC packages.
 - The build tools. The setup downloads a portable set for you: no Visual Studio is needed.
 
+## Performance: what to expect
+
+The game looks simple by today's standards, but the port needs a stronger graphics card than its looks suggest.
+The game's code runs natively. Its graphics don't: the SDK imitates the Xbox 360's graphics chip, and much of
+the work is copying and converting images the way the console did. The game also draws each frame in three
+strips with 2x anti-aliasing, which repeats part of that work. All of it grows with the resolution and the
+frame rate: 1440p at 120 FPS is about 8 times the pixels per second of the original 720p at 60.
+
+Measured on one PC with an RTX 4070 SUPER, with VSync off and the frame rate set to 144:
+
+| Resolution | Frames per second |
+|---|---|
+| 720p | About 142, the limit |
+| 1440p | About 105 with Himiko, the heaviest character: her aura is a full-screen effect that never stops |
+| 4K | 83 to 91 in chapter 1 |
+
+These are examples, not guarantees: big fights, full-screen effects and split screen are heavier.
+
+**If it runs slowly**, in this order:
+
+1. Set **Frame rate** to 60, the game's own. It is about half the work of 120.
+2. Lower **Resolution**. 720p with **Upscaling** on AMD FSR 1 is the lightest way to fill a bigger screen.
+3. With 120 or 144, a G-Sync or FreeSync screen makes small drops harder to notice.
+
+**Limits of this kind of port**
+
+- There are no lower shadow or detail settings to turn down: the game has one level of quality.
+- The upscaler is FSR 1. DLSS and newer versions of FSR need motion data the game doesn't produce.
+- The first time an effect or enemy appears there can be a short stutter, while its shaders are translated.
+  They are kept on disk, so it gets better as you play.
+- Direct3D 12 is the renderer to use. The SDK's Vulkan one ran at about half the speed at 4K, and lacks the
+  port's visual fixes and upscaling.
+- A renderer written for PC would be much lighter, but it means replacing how the whole game draws. This port
+  doesn't have one.
+
 ## Setup
 
 The setup (`OneeVorteXSetup.exe`) builds the port on your PC from your own disc. The game itself is
@@ -163,7 +198,7 @@ The options are on the **Settings** tab; resolution, fullscreen and VSync are on
 | Option | |
 |---|---|
 | Resolution | Internal resolution: 720p (original), 1440p or 4K. With fullscreen the picture is scaled to your screen, so 1440p also looks sharper on a 1080p monitor. |
-| Frame rate | Frames per second during play: 60 (original), 120 or 144. Experimental above 60; menus and story scenes stay at 60. Your screen and graphics card have to keep up, and VSync limits it to your screen's rate. |
+| Frame rate | Frames per second during play: 60 (original), 120 or 144. Experimental above 60; menus and story scenes stay at 60. Your screen and graphics card have to keep up, and VSync limits it to your screen's rate (see *Performance: what to expect*). |
 | Texture filtering | Anisotropic filtering, or the game's own. |
 | Upscaling | How the picture is scaled to your screen: Bilinear, AMD FSR 1 or AMD CAS. |
 | Sharpness | Sharpening of FSR 1 (90% is AMD's default) or CAS. |
