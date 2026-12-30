@@ -61,6 +61,10 @@ performance optimizations, and PC-specific quality-of-life features.
   60 FPS instead of 38.
 - **Less stutter when effects first appear:** The shaders the game is known to use are built while it starts,
   instead of one by one in the middle of a fight, where each could hold the picture for up to 0.1 seconds.
+- **No freezes from a slow drive:** The whole program is read into memory as the game starts. Windows used to
+  read parts of it in the middle of a fight, and a drive that was slow to answer froze the picture for half a second.
+- **No missing sounds:** Shots, kicks and slashes could be silent while the music was being read from a slow
+  drive. The music is now read in the background.
 
 ### Quality of Life
 - **No storage selection prompt:** Skips the original Xbox 360 storage-device
@@ -429,6 +433,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `0016` adds `hid.mnk_own_user`, which gives the keyboard and mouse a player of their own, with the controllers after it.
   - `0017` lets the launcher save `hid.mnk_own_user` before it restarts the game. Without it, **PLAY** showed an error instead of starting the game.
   - `0018` adds `gpu.xenos.resolve_to_textures` (on by default, Direct3D 12 only): above 720p, a finished picture is copied straight into a texture instead of through the emulated EDRAM and memory. When something else needs that memory, the picture is written there first.
+  - `0019` runs the game's unbuffered asynchronous reads, such as the music's, in the background. They used to hold up the thread that asked, and with it every sound the game wanted to play. Reads that take 100 ms or more are written to the log.
 
 - **`config/onechanbara.toml`**: Provides the default PC configuration:
   - 3x internal rendering resolution (2160p).

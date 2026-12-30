@@ -127,7 +127,7 @@ class Controls
         { 0x52, "Insert" }, { 0x53, "Delete" }, { 0x45, "NumLock" }
     };
     // The keys that open the game's overlays.
-    static readonly string[] Taken = { "F3", "F4", "F7", "Backtick" };
+    static readonly string[] Taken = { "F3", "F4", "F7" };
 
     // The name of a key from its window message, null if it can't be used.
     public static string KeyName(int scan, bool extended)

@@ -1,5 +1,6 @@
 // onechanbara - ReXGlue Recompiled Project
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdlib>
@@ -22,6 +23,8 @@
 #include <rex/settings_registry.h>
 #if REX_PLATFORM_WIN32
 #include <windows.h>  // GetAsyncKeyState
+// After windows.h
+#include <psapi.h>
 #endif
 
 #include "generated/default/onechanbara_init.h"
@@ -32,6 +35,24 @@
 #include "shader_list.h"
 #include "textures.h"
 #include "translation.h"
+
+#if REX_PLATFORM_WIN32
+// Windows reads a program from the drive in small pieces, each when it is first needed. Some drives
+// now and then take half a second to answer, and that froze the picture the first time an attack or
+// effect was used. Reads all of it before the game starts instead.
+void LoadWholeProgram() {
+  std::array<HMODULE, 512> modules;
+  DWORD bytes = 0;
+  if (!EnumProcessModules(GetCurrentProcess(), modules.data(), sizeof(modules), &bytes)) return;
+  const size_t count = std::min<size_t>(bytes / sizeof(HMODULE), modules.size());
+  for (size_t i = 0; i < count; ++i) {
+    MODULEINFO info;
+    if (!GetModuleInformation(GetCurrentProcess(), modules[i], &info, sizeof(info))) continue;
+    WIN32_MEMORY_RANGE_ENTRY range{info.lpBaseOfDll, info.SizeOfImage};
+    PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0);
+  }
+}
+#endif
 
 class OnechanbaraApp : public rex::app::TitleApp {
  public:
@@ -58,6 +79,9 @@ class OnechanbaraApp : public rex::app::TitleApp {
         {"gpu.xenos.async_shader_compilation", "false"},
         {"hid.drivers", "xinput,sdl3"},                // XInput keeps the pad after alt-tab
         {"kernel.license_mask", "4294967295"},         // installed DLC counts as owned
+        // No key: once open, the developer console takes every key press, its own key included, so
+        // hitting it by accident looked like a hang.
+        {"ui.bind.console", ""},
     };
     settings_ = &settings;
     if (auto r = onechanbara::RegisterSettings(settings); !r) return r;
@@ -69,6 +93,9 @@ class OnechanbaraApp : public rex::app::TitleApp {
   // gpu.xenos.tiled_depth_resolve_fix writes the scene depth to memory the game never touches.
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
     using namespace rex::kernel;
+#if REX_PLATFORM_WIN32
+    LoadWholeProgram();
+#endif
     u32 shadow = title.GetGuestHeap().AllocPhysical(8 << 20, 64 << 10,
                                                     kMemoryProtectRead | kMemoryProtectWrite, 0,
                                                     0x1FFFFFFF, 64 << 10);

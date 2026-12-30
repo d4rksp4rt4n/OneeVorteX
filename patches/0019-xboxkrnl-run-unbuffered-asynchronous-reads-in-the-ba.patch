@@ -1,0 +1,163 @@
+From 76146f04360c21fc62963dbee15c1f56a38f9fa8 Mon Sep 17 00:00:00 2001
+From: d4rksp4rt4n <207895001+d4rksp4rt4n@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 20:15:48 -0300
+Subject: [PATCH] xboxkrnl: run unbuffered asynchronous reads in the background
+
+NtReadFile read on the calling thread even for files opened for
+asynchronous reads, and only then returned pending. When the drive took
+half a second to answer, so did the call. XACT streams music that way
+while it holds the lock of its engine, so every other thread that wanted
+to play a sound waited too, and a title with a fixed size queue for its
+sounds lost the ones that no longer fit.
+
+Unbuffered asynchronous reads at a given offset and without an APC now
+return pending at once and run on another thread. It writes the status
+block, then wakes what waits on the event or the file. Closing the file
+waits for its reads. Reads of 100 ms or more are logged.
+---
+ include/rex/kernel/object/file_object.h | 16 +++++++++++++
+ src/kernel/object/file_object.cpp       | 25 +++++++++++++++++++
+ src/kernel/xboxkrnl/xboxkrnl_io.cpp     | 32 +++++++++++++++++++++++++
+ 3 files changed, 73 insertions(+)
+
+diff --git a/include/rex/kernel/object/file_object.h b/include/rex/kernel/object/file_object.h
+index 3e21521..036fe36 100644
+--- a/include/rex/kernel/object/file_object.h
++++ b/include/rex/kernel/object/file_object.h
+@@ -13,6 +13,8 @@
+ 
+ #pragma once
+ 
++#include <functional>
++#include <future>
+ #include <memory>
+ #include <mutex>
+ #include <optional>
+@@ -280,6 +282,18 @@ struct FileObject : IOpenedFile {
+ 
+   REX_KERNEL_API std::optional<filesystem::FileStat> FindNext() override;
+ 
++  /**
++   * Reads into guest memory on another thread, for titles that go on while the drive answers.
++   * Destroying the file waits for its reads.
++   *
++   * @param byte_offset The file offset.
++   * @param apc_context The context reported to the completion ports.
++   * @param done Gets the status and the bytes read, before anything waiting on the file wakes.
++   */
++  REX_KERNEL_API void ReadInBackground(TitleRuntime& runtime, u32 buffer_address, u32 buffer_length,
++                                       u64 byte_offset, u32 apc_context,
++                                       std::function<void(X_STATUS, u32)> done);
++
+   REX_KERNEL_API u64 GetSize() override;
+ 
+   REX_KERNEL_API std::string GetAbsolutePath() override;
+@@ -298,6 +312,8 @@ struct FileObject : IOpenedFile {
+                         bool notify_completion);
+ 
+   u64 position_ = 0; /**< Current byte offset used by reads and writes that pass no offset. */
++  std::mutex background_lock_; /**< Guards background_reads_. */
++  std::vector<std::future<void>> background_reads_;
+ };
+ 
+ }  // namespace rex::kernel
+diff --git a/src/kernel/object/file_object.cpp b/src/kernel/object/file_object.cpp
+index 337f68e..21d3768 100644
+--- a/src/kernel/object/file_object.cpp
++++ b/src/kernel/object/file_object.cpp
+@@ -9,6 +9,8 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <chrono>
++
+ #include <rex/filesystem/directory.h>
+ #include <rex/filesystem/file_stat.h>
+ #include <rex/filesystem/file.h>
+@@ -136,6 +138,7 @@ FileObject::FileObject(std::unique_ptr<filesystem::IFile> file_in, bool synchron
+ }
+ 
+ FileObject::~FileObject() {
++  background_reads_.clear();  // waits for them
+   if (port_table == nullptr) {
+     return;
+   }
+@@ -201,6 +204,28 @@ X_STATUS FileObject::Read(TitleRuntime& runtime, u32 buffer_address, u32 buffer_
+                       apc_context, notify_completion);
+ }
+ 
++void FileObject::ReadInBackground(TitleRuntime& runtime, u32 buffer_address, u32 buffer_length,
++                                  u64 byte_offset, u32 apc_context,
++                                  std::function<void(X_STATUS, u32)> done) {
++  async_event->Reset();
++  std::lock_guard<std::mutex> lock(background_lock_);
++  std::erase_if(background_reads_, [](const std::future<void>& read) {
++    return read.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
++  });
++  background_reads_.push_back(std::async(std::launch::async, [=, this, &runtime] {
++    u32 bytes_read = 0;
++    const X_STATUS result = Read(runtime, buffer_address, buffer_length, byte_offset, &bytes_read,
++                                 apc_context, false);
++    done(result, bytes_read);
++    IONotification notify;
++    notify.apc_context = apc_context;
++    notify.num_bytes = bytes_read;
++    notify.status = result;
++    NotifyIOCompletionPorts(runtime, *this, notify);
++    async_event->Set();
++  }));
++}
++
+ X_STATUS FileObject::ReadScatter(TitleRuntime& runtime, u32 segments_address, u32 length,
+                                  u64 byte_offset, u32* out_bytes_read, u32 apc_context) {
+   std::lock_guard<std::mutex> lock(file_lock);
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_io.cpp b/src/kernel/xboxkrnl/xboxkrnl_io.cpp
+index b47c099..6d278e3 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_io.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_io.cpp
+@@ -9,6 +9,10 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <atomic>
++#include <chrono>
++#include <memory>
++
+ #include <rex/filesystem/file_system_error.h>
+ #include <rex/filesystem/file_stat.h>
+ #include <rex/filesystem/file_open.h>
+@@ -240,6 +244,34 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, MappedVoid apc_routine_p
+     result = X_STATUS_INVALID_HANDLE;
+   }
+ 
++  // The title goes on while these reads run, and may hold locks that other threads need.
++  if (XSUCCEEDED(result) && file->is_unbuffered && !file->is_synchronous && !apc_requested &&
++      io_status_block && byte_offset_ptr && static_cast<i64>(byte_offset) >= 0) {
++    if (ev) {
++      ev->Reset();
++    }
++    io_status_block->status = X_STATUS_PENDING;
++    file->ReadInBackground(
++        kernel::GetCurrent(), buffer.GetGuestAddress(), buffer_length, byte_offset,
++        apc_context.GetGuestAddress(),
++        [status_block = static_cast<X_IO_STATUS_BLOCK*>(io_status_block),
++         start = std::chrono::steady_clock::now(),
++         ev = std::make_shared<decltype(ev)>(std::move(ev))](X_STATUS status, u32 bytes_read) {
++          const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
++              std::chrono::steady_clock::now() - start);
++          if (ms.count() >= 100) {
++            REXKRNL_INFO("The drive took {} ms to read {} bytes", ms.count(), bytes_read);
++          }
++          status_block->information = bytes_read;
++          std::atomic_thread_fence(std::memory_order_release);
++          status_block->status = status;
++          if (*ev) {
++            (*ev)->Set();
++          }
++        });
++    return X_STATUS_PENDING;
++  }
++
+   if (XSUCCEEDED(result)) {
+     u32 bytes_read = 0;
+     result = file->Read(kernel::GetCurrent(), buffer.GetGuestAddress(), buffer_length,
