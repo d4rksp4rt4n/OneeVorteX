@@ -31,6 +31,9 @@ class PortSettings final : public rex::SettingOwner {
               "The mouse turns the camera, when keyboard and mouse are on (hid.mnk_mode); restart to apply");
   REX_SETTING(i32, mouse_sensitivity, 100, "How far the mouse turns the camera, in percent",
               rex::Range{10, 400});
+  REX_SETTING(bool, skip_intro, false,
+              "Start at the title screen, without the logos and notices before it or the opening movie "
+              "that plays when it is left alone");
   REX_SETTING(bool, show_launcher, true,
               "Open the launcher at startup; off starts the game directly (hold Shift or pass "
               "--launcher to see it again)");

@@ -22,6 +22,9 @@ performance optimizations, and PC-specific quality-of-life features.
   for DXT textures, reducing shimmering and visual noise on distant surfaces.
 - **Higher rendering resolutions:** Supports 1440p and 2160p internal
   resolutions, beyond the original 720p output.
+- **Faster rendering above 720p:** Copies finished pictures straight to where
+  the game reads them, instead of through a copy of the console's memory. The
+  heaviest scene tested at 4K went from 52 to 93 frames per second.
 - **AMD FSR 1 and CAS upscaling:** Upscales the picture to your screen with
   sharp edges, so the fast 720p mode looks close to native on a 1080p or
   1440p screen.
@@ -62,6 +65,8 @@ performance optimizations, and PC-specific quality-of-life features.
 ### Quality of Life
 - **No storage selection prompt:** Skips the original Xbox 360 storage-device
   selection screen, which is unnecessary on PC.
+- **Straight to the title (optional):** The legal text, logos and warning at the start can be
+  skipped, along with the opening movie that plays when the title screen is left alone.
 - **Optimized DLC checks:** Avoids unnecessary repeated DLC scans and
   skips the checking popup when the results are already available.
 - **Main menu QUIT option:** Adds a dedicated QUIT option to the main menu,
@@ -89,7 +94,8 @@ performance optimizations, and PC-specific quality-of-life features.
 
 The game looks simple by today's standards, but the port needs a stronger graphics card than its looks suggest.
 The game's code runs natively. Its graphics don't: the SDK imitates the Xbox 360's graphics chip, and much of
-the work is copying and converting images the way the console did. The game also draws each frame in three
+the work is copying and converting images the way the console did. **Faster rendering**, on by default, skips a
+large part of those copies above 720p. The game also draws each frame in three
 strips with 2x anti-aliasing, which repeats part of that work. All of it grows with the resolution and the
 frame rate: 1440p at 120 FPS is about 8 times the pixels per second of the original 720p at 60.
 
@@ -98,8 +104,8 @@ Measured on one PC with an RTX 4070 SUPER, with VSync off and the frame rate set
 | Resolution | Frames per second |
 |---|---|
 | 720p | About 142, the limit |
-| 1440p | About 105 with Himiko, the heaviest character: her aura is a full-screen effect that never stops |
-| 4K | 83 to 91 in chapter 1 |
+| 1440p | About 140, near the limit, with Himiko, the heaviest character: her aura is a full-screen effect that never stops (about 116 without **Faster rendering**) |
+| 4K | 87 to 93 with Himiko (52 without), 125 to 142 in a quiet area with Saki (82 to 119 without) |
 
 These are examples, not guarantees: big fights, full-screen effects and split screen are heavier.
 
@@ -115,7 +121,7 @@ These are examples, not guarantees: big fights, full-screen effects and split sc
 - The upscaler is FSR 1. DLSS and newer versions of FSR need motion data the game doesn't produce.
 - The first start, and the first one after a graphics driver update, can take a few seconds longer while the
   graphics driver builds the game's shaders.
-- Direct3D 12 is the renderer to use. The SDK's Vulkan one ran at about half the speed at 4K, and lacks the
+- Direct3D 12 is the renderer to use. The SDK's Vulkan one ran at half the speed or less at 4K, and lacks the
   port's visual fixes and upscaling.
 - A renderer written for PC would be much lighter, but it means replacing how the whole game draws. This port
   doesn't have one.
@@ -206,6 +212,7 @@ The options are on the **Settings** tab; resolution, fullscreen and VSync are on
 | Sharpness | Sharpening of FSR 1 (90% is AMD's default) or CAS. |
 | Anti-aliasing | FXAA or FXAA extreme, applied at the game's resolution before upscaling. |
 | Missing mipmaps | Removes the shimmer on distant textures the game ships without mipmaps. |
+| Faster rendering | Skips copies the console needed, for much more speed above 720p. It uses about 100 MB more video memory at 1440p and 200 MB at 4K, and does nothing at 720p. Turn it off if the picture has glitches. |
 | Depth of field | The game's distance blur; off gives a sharp picture. |
 | Field of view | 50% to 150% of the game's own; higher shows more around the character. |
 | Camera speed | How fast the right stick turns the camera, 50% to 200% of the game's own speed. |
@@ -215,6 +222,7 @@ The options are on the **Settings** tab; resolution, fullscreen and VSync are on
 | VSync, Fullscreen | |
 | Monitor | The one the game opens on. Shown when there is more than one. |
 | Mute in the background | No sound while another window is in front. |
+| Skip logos and movie | Starts at the title screen, without the legal text, logos and warning before it. The opening movie doesn't play when you wait there either. |
 | Game launcher at startup | Off: `onechanbara.exe` starts the game directly. Hold **Shift** while starting it, or run it with `--launcher`, to see the launcher again. |
 
 Press **PLAY**. The options are saved to `onechanbara.toml` next to the game when you press Play or
@@ -394,7 +402,8 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `onechanbara.fov_scale` widens or narrows the camera's field of view.
   - `onechanbara.camera_speed` changes how fast the right stick turns the camera.
   - `onechanbara.mouse_camera` turns and tilts the camera by as much as the mouse moves, and `onechanbara.mouse_sensitivity` sets how much.
-  - `onechanbara.wide_camera_range` raises and lowers the camera's height limits, and moves it in as it is lowered, and tilts it as fast as it turns.
+  - `onechanbara.wide_camera_range` raises and lowers the camera's height limits, moves it in as it is lowered, keeps it 40 below the ceiling (the stage's ceiling map, `sub_8227F5B8`), and tilts it as fast as it turns.
+  - `onechanbara.skip_intro` starts the game's front end at the title screen, loading the menus right away, and holds the title's idle timer that opens the movie.
   - `onechanbara.camera_pull_in` moves the camera in to where no wall is in between, where the game cancels the turn or swings the camera away. It also keeps a high camera on this side of the stage's walls; low fences it still looks over.
   - Loads and saves with the one profile there is, whichever controller player 1 pressed Start on. The game looks for one on that controller, and said to sign in when it was not the first.
   - Fills the open top of the sky in chapter 11 and at the start of chapter 12 with cloud grey instead of black.
@@ -419,6 +428,7 @@ OneeVorteX includes game-specific patches, hooks, and configuration changes to i
   - `0015` adds `hid.pad_remap`, which swaps controller buttons, and lets Shift, Ctrl, Alt and the mouse wheel be used as keys. Holding one of the first three no longer stops the other keys. It also makes the stick dead zone work in every direction, and makes a locked pointer report the mouse's motion when it was outside the window at the start.
   - `0016` adds `hid.mnk_own_user`, which gives the keyboard and mouse a player of their own, with the controllers after it.
   - `0017` lets the launcher save `hid.mnk_own_user` before it restarts the game. Without it, **PLAY** showed an error instead of starting the game.
+  - `0018` adds `gpu.xenos.resolve_to_textures` (on by default, Direct3D 12 only): above 720p, a finished picture is copied straight into a texture instead of through the emulated EDRAM and memory. When something else needs that memory, the picture is written there first.
 
 - **`config/onechanbara.toml`**: Provides the default PC configuration:
   - 3x internal rendering resolution (2160p).

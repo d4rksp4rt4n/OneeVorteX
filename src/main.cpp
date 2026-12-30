@@ -48,6 +48,7 @@ class OnechanbaraApp : public rex::app::TitleApp {
         {"gpu.resolution_scale_y", "2"},
         {"gpu.anisotropic_override", "5"},             // 16x
         {"gpu.xenos.generate_missing_mips", "true"},   // the game ships textures without mips
+        {"gpu.xenos.resolve_to_textures", "true"},     // much less GPU work above 720p
         {"gpu.xenos.tiled_depth_resolve_fix", "true"}, // depth-of-field mask reads real depth
         // The orb glow is a flat quad at ground height with no depth bias; on uneven ground the
         // floor hid all or part of it. Bias only that vertex shader's draws toward the camera.

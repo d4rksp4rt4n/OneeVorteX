@@ -127,6 +127,8 @@ REX_MIDASM_AT(HoldCountdown, 0x821C7A34, before, r10);  // before an enemy's nex
 REX_MIDASM_AT(HoldCountdown, 0x82222604, before, r11);
 REX_MIDASM_AT(HoldCounter, 0x822A17CC, before, r11);   // an effect every 30 ticks
 REX_MIDASM_AT(ShareOfFrame, 0x822F1510, before, f13);  // time the player has done nothing
+REX_MIDASM_AT(ShareOfFrame, 0x8261C884, before, f0);   // moving textures, such as water: across
+REX_MIDASM_AT(ShareOfFrame, 0x8261C8C0, before, f0);   // and along
 // A wobble: f13 is both what its angle, f7, gains a tick and its size, so take the rest off the angle
 REX_MIDASM_HOOK(WobbleAngle, (PPCRegister& f7, PPCRegister& f13)) {
   f7.f64 = static_cast<float>(f7.f64 - f13.f64 * (1 - FrameShare()));
@@ -519,6 +521,23 @@ REX_MIDASM_HOOK(MovieUnlock, (PPCContext& c, u8* r13_host)) {
   sub_82621AA8(c, r13_host - c.r13.u32);
 }
 REX_MIDASM_AT(MovieUnlock, 0x82630DB4, before, ctx, r13);
+
+// onechanbara.skip_intro: the front end (sub_8236F460, r30) starts at screen 1 of 1 legal text, 2 D3
+// logo, 3 Tamsoft logo, 4 warning, 5 title. Start it at the title instead. Its state at +44 goes to 2
+// after the D3 logo, which loads the menus in the background; without the logos that starts here. START
+// before they are ready shows the game's own wait screen, as when skipping the logos by hand.
+REX_MIDASM_HOOK(SkipLogos, (void* r30)) {
+  if (!onechanbara::Settings().skip_intro.Get()) return;
+  u8* front = static_cast<u8*>(r30);  // big-endian words: the low byte is the last
+  front[3] = 5;
+  if (front[47] == 1) front[47] = 2;
+}
+REX_MIDASM_AT(SkipLogos, 0x8236F634, before, r30);
+// The title screen (sub_82379DC0) opens the movie after 900 frames without a button.
+REX_MIDASM_HOOK(SkipOpeningMovie, (PPCRegister& r11)) {
+  if (onechanbara::Settings().skip_intro.Get()) r11.u64 = 0;
+}
+REX_MIDASM_AT(SkipOpeningMovie, 0x8237A0E0, before, r11);
 
 // QUIT on the mode select menu (sub_82377628 input, sub_82377C38 update, sub_82378048 draw; the
 // screen object is r31). The menu has eight rows, STORY to OPTIONS, each a 512x64 cell of the word
@@ -1071,6 +1090,7 @@ constexpr float kLowStart = 130;               // below this the camera moves in
 constexpr float kLowDistance = 0.5f;           // of the normal distance, at the lowest point
 constexpr float kLowAim = 35;                  // added to the aim height, at the lowest point
 constexpr u32 kCameraLimits[] = {576, 580, 588, 592, 604, 608};
+constexpr u32 kHeights[] = {556, 568};
 
 struct {
   float scale = 1;  // of the distance; 0 while the setting is off
@@ -1337,15 +1357,61 @@ REX_MIDASM_AT(MouseReach, 0x82294C70, before, r31, f1);
 REX_MIDASM_BRANCH(PullInTurned, ()) { return pull.on; }
 REX_MIDASM_AT(PullInTurned, 0x82294CA4, before, 0x82294CA8);
 
+namespace {
+// The game keeps the camera 10 under the ceiling, but only where there is floor below the camera: over
+// furniture and walls it goes through, and lamps hang lower. With the wider range it gets that high, so
+// lower the highest point to stay clear of the ceiling over the character and over the camera.
+constexpr float kUnderCeiling = 40;
+struct {
+  float highest = kHighest;  // now, eased from room to room
+  std::chrono::steady_clock::time_point last;
+  float own[2], start[2];  // the heights (+556 and +568) before the update, and what it began with
+} rooms[2];  // one for each player's camera
+
+float HighestHere(PPCContext& c, u8* base, const void* camera) {
+  const u32 map = LoadGuest32(static_cast<const u8*>(camera), 548);
+  if (!map || !LoadGuest32(base, map + 0x44314)) return kHighest;  // the stage has no such map
+  const PPCContext saved = c;
+  const u8* target = base + LoadGuest32(static_cast<const u8*>(camera), 544) + 16;
+  const float feet = LoadF32(target, 4);
+  const u32 place = (c.r1.u32 - 0x100) & ~0xFu;  // in the room Call leaves
+  float highest = kHighest;
+  for (const u8* at : {target, static_cast<const u8*>(camera) + 16}) {
+    c.r3.u64 = map, c.r4.u64 = place;
+    c.v1.f32[3] = LoadF32(at, 0), c.v1.f32[2] = LoadF32(at, 4), c.v1.f32[1] = LoadF32(at, 8), c.v1.f32[0] = 1;
+    quit_menu::Call(c, base, sub_8227F5B8);  // the ceiling there; 2 if the map has one
+    const float room = LoadF32(base + place, 4) - feet;
+    if (c.r3.u32 == 2 && room > 100) highest = std::min(highest, room - kUnderCeiling);  // else another floor's
+  }
+  c = saved;
+  return std::max(highest, kLowest + kHeightRange);
+}
+}  // namespace
+
 REX_MIDASM_HOOK(WideCameraBegin, (void* r31, PPCContext& c, u8* r13_host)) {
-  const u8* base = r13_host - c.r13.u32;
+  u8* base = r13_host - c.r13.u32;
   if (in_play) play_ticks = 3;
   float& share = fade_share[CameraOf(r31, base)];
   pull.on = false;
   share = 1;
-  MoveByMouse(r31, base);
   wide_camera.scale = 0;
-  if (!onechanbara::wide_camera_range || LoadF32(r31, 580) < 1) return;  // < 1: not set up yet
+  const bool wide = onechanbara::wide_camera_range && LoadF32(r31, 580) >= 1;  // < 1: not set up yet
+  auto& room = rooms[CameraOf(r31, base)];
+  if (wide) {
+    const float here = HighestHere(c, base, r31);
+    const auto now = std::chrono::steady_clock::now();
+    if (now - room.last > std::chrono::milliseconds(100)) room.highest = here;
+    room.last = now;
+    room.highest += (here - room.highest) * (1 - std::pow(here < room.highest ? 0.8f : 0.95f, FrameShare()));
+    for (int i = 0; i < 2; ++i) {
+      room.own[i] = LoadF32(r31, kHeights[i]);
+      room.start[i] = std::min(room.own[i], room.highest);
+      StoreF32(r31, kHeights[i], room.start[i]);
+    }
+  }
+  MoveByMouse(r31, base);
+  if (!wide) return;
+  for (u32 offset : kHeights) StoreF32(r31, offset, std::min(LoadF32(r31, offset), room.highest));
   for (size_t i = 0; i < std::size(kCameraLimits); ++i)
     wide_camera.limits[i] = LoadF32(r31, kCameraLimits[i]);
   const float height = LoadF32(r31, 556);
@@ -1354,8 +1420,8 @@ REX_MIDASM_HOOK(WideCameraBegin, (void* r31, PPCContext& c, u8* r13_host)) {
   for (u32 offset : {552u, 564u, 580u}) StoreF32(r31, offset, LoadF32(r31, offset) * wide_camera.scale);
   StoreF32(r31, 576, LoadF32(r31, 576) + kLowAim * low);
   // Limits as far apart as the game's own, moving along with the camera: it moves by a share of that.
-  const auto limit = [r31](float at, u32 least) {
-    const float from = std::clamp(at - kHeightRange / 2, kLowest, kHighest - kHeightRange);
+  const auto limit = [&](float at, u32 least) {
+    const float from = std::clamp(at - kHeightRange / 2, kLowest, room.highest - kHeightRange);
     StoreF32(r31, least, from);
     StoreF32(r31, least + 4, from + kHeightRange);
   };
@@ -1364,7 +1430,7 @@ REX_MIDASM_HOOK(WideCameraBegin, (void* r31, PPCContext& c, u8* r13_host)) {
 }
 REX_MIDASM_AT(WideCameraBegin, 0x822948DC, before, r31, ctx, r13);
 
-REX_MIDASM_HOOK(WideCameraEnd, (void* r31)) {
+REX_MIDASM_HOOK(WideCameraEnd, (void* r31, PPCContext& c, u8* r13_host)) {
   if (pull.on) {
     StoreF32(r31, 552, pull.distance);
     StoreF32(r31, 556, pull.height);
@@ -1373,8 +1439,13 @@ REX_MIDASM_HOOK(WideCameraEnd, (void* r31)) {
   for (u32 offset : {552u, 564u}) StoreF32(r31, offset, LoadF32(r31, offset) / wide_camera.scale);
   for (size_t i = 0; i < std::size(kCameraLimits); ++i)
     StoreF32(r31, kCameraLimits[i], wide_camera.limits[i]);
+  // Back to the height chosen before a low ceiling, unless the player has moved the camera down since.
+  const auto& room = rooms[CameraOf(r31, r13_host - c.r13.u32)];
+  for (int i = 0; i < 2; ++i)
+    if (room.own[i] > room.start[i] && LoadF32(r31, kHeights[i]) >= room.start[i] - 0.01f)
+      StoreF32(r31, kHeights[i], room.own[i]);
 }
-REX_MIDASM_AT(WideCameraEnd, 0x82294FDC, before, r31);
+REX_MIDASM_AT(WideCameraEnd, 0x82294FDC, before, r31, ctx, r13);
 
 // f12 is the frame step the height moves by, in sub_8228FA40 (+568) and sub_8228FC68 (+556).
 REX_MIDASM_HOOK(WideCameraTilt568, (void* r31, PPCRegister& f12)) {

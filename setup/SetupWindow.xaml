@@ -429,6 +429,7 @@
               <DockPanel Margin="0,12,0,2"><TextBlock x:Name="FilterText" DockPanel.Dock="Right" Style="{StaticResource Muted}"/><TextBlock Text="Texture filtering"/></DockPanel>
               <Slider x:Name="Filter" Minimum="-1" Maximum="5" TickFrequency="1" LargeChange="1" SmallChange="1" Tag="Sharper textures seen at an angle."/>
               <CheckBox x:Name="Mips" Content="Missing mipmaps" Margin="0,10,0,0" Tag="Generates smaller texture versions: less shimmer on distant textures."/>
+              <CheckBox x:Name="Fast" Content="Faster rendering" Tag="Much faster above 720p. Turn it off if the picture has glitches."/>
               <CheckBox x:Name="Dof" Content="Depth of field" Tag="The game's distance blur; off gives a sharp picture."/>
               <CheckBox x:Name="Spacing" Content="Proportional text" Tag="Even letter spacing in menus and subtitles; off keeps the console's."/>
             </StackPanel>
@@ -444,6 +445,7 @@
               <CheckBox x:Name="Wide" Content="Wider camera range" Margin="0,10,0,0" Tag="The camera goes higher, and lower with a closer look up."/>
               <CheckBox x:Name="PullIn" Content="Closer camera near walls" Tag="In tight places the camera moves in, so it still turns all the way."/>
               <CheckBox x:Name="Mute" Content="Mute in the background" Tag="No sound while another window is in front."/>
+              <CheckBox x:Name="SkipIntro" Content="Skip logos and movie" Tag="Starts at the title screen, and the opening movie doesn't play when you wait there."/>
               <CheckBox x:Name="GameLauncher" Content="Game launcher at startup" Tag="The game's own launcher before it starts (Shift shows it when off)."/>
             </StackPanel>
           </Border>

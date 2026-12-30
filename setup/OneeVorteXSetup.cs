@@ -40,7 +40,7 @@ class Options
     public int FrameRate = 60;       // during play
     public int Monitor;              // 0 or 1 the main one, then the others in Windows' order
     public bool MuteBack;            // no sound while another window is in front
-    public bool Mips = true, Vsync = true, Fullscreen = true, Spacing = true, Keyboard, Coop, Dof = true, Launcher = true, WideCamera, PullIn = true;
+    public bool Mips = true, Fast = true, Vsync = true, Fullscreen = true, Spacing = true, Keyboard, Coop, Dof = true, Launcher = true, SkipIntro, WideCamera, PullIn = true;
     public Controls Controls = new Controls();
 }
 
@@ -586,6 +586,7 @@ class Setup
         o.Scale = Math.Max(1, Math.Min(3, s));
         o.Filter = Math.Max(-1, Math.Min(5, a));
         o.Mips = Get(lines, "gpu.xenos", "generate_missing_mips") != "false";
+        o.Fast = Get(lines, "gpu.xenos", "resolve_to_textures") != "false";
         string fx = Get(lines, "gpu.xenos", "present_effect");
         if (int.TryParse(Get(lines, "gpu.xenos", "present_fsr_sharpness_reduction"), out v))
             o.FsrSharp = (100 - Math.Min(200, Math.Max(0, v)) / 2 + 5) / 10 * 10;
@@ -604,6 +605,7 @@ class Setup
         o.Coop = Get(lines, "hid", "mnk_own_user") == "true";
         o.Dof = Get(lines, "onechanbara", "depth_of_field") != "false";
         o.Launcher = Get(lines, "onechanbara", "show_launcher") != "false";
+        o.SkipIntro = Get(lines, "onechanbara", "skip_intro") == "true";
         o.Fov = Percent(Get(lines, "onechanbara", "fov_scale"), 150);
         o.CameraSpeed = Percent(Get(lines, "onechanbara", "camera_speed"), 200);
         o.WideCamera = Get(lines, "onechanbara", "wide_camera_range") == "true";
@@ -632,6 +634,7 @@ class Setup
             Set(lines, "gpu", "anisotropic_override", o.Filter.ToString());
             Set(lines, "gpu", "vsync", o.Vsync ? "true" : "false");
             Set(lines, "gpu.xenos", "generate_missing_mips", o.Mips ? "true" : "false");
+            Set(lines, "gpu.xenos", "resolve_to_textures", o.Fast ? "true" : "false");
             Set(lines, "gpu.xenos", "present_effect", "'" + new[] { "bilinear", "fsr", "cas" }[o.Upscale] + "'");
             Set(lines, "gpu.xenos", "present_fsr_sharpness_reduction", ((100 - o.FsrSharp) * 2).ToString());
             Set(lines, "gpu.xenos", "present_cas_sharpness", o.CasSharp.ToString());
@@ -645,6 +648,7 @@ class Setup
             Set(lines, "hid", "mnk_own_user", o.Coop ? "true" : "false");
             Set(lines, "onechanbara", "depth_of_field", o.Dof ? "true" : "false");
             Set(lines, "onechanbara", "show_launcher", o.Launcher ? "true" : "false");
+            Set(lines, "onechanbara", "skip_intro", o.SkipIntro ? "true" : "false");
             Set(lines, "onechanbara", "fov_scale", o.Fov.ToString());
             Set(lines, "onechanbara", "camera_speed", o.CameraSpeed.ToString());
             Set(lines, "onechanbara", "wide_camera_range", o.WideCamera ? "true" : "false");

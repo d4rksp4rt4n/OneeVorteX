@@ -153,6 +153,15 @@
       "defaults": { "gpu.xenos/generate_missing_mips": "true" }
     },
     {
+      "id": "fast", "label": "Faster rendering", "group": "Graphics",
+      "help": "Much faster above 720p. Turn it off if the picture has glitches.",
+      "choices": [
+        { "label": "On", "set": { "gpu.xenos/resolve_to_textures": "true" } },
+        { "label": "Off", "set": { "gpu.xenos/resolve_to_textures": "false" } }
+      ],
+      "defaults": { "gpu.xenos/resolve_to_textures": "true" }
+    },
+    {
       "id": "dof", "label": "Depth of field", "group": "Graphics",
       "choices": [
         { "label": "On", "set": { "onechanbara/depth_of_field": "true" } },
@@ -189,6 +198,15 @@
         { "label": "Off", "set": { "onechanbara/camera_pull_in": "false" } }
       ],
       "defaults": { "onechanbara/camera_pull_in": "true" }
+    },
+    {
+      "id": "skip_intro", "label": "Skip logos and opening movie", "group": "Game",
+      "help": "Starts at the title screen. The opening movie doesn't play when you wait there either.",
+      "choices": [
+        { "label": "On", "set": { "onechanbara/skip_intro": "true" } },
+        { "label": "Off", "set": { "onechanbara/skip_intro": "false" } }
+      ],
+      "defaults": { "onechanbara/skip_intro": "false" }
     },
     {
       "id": "spacing", "label": "Proportional text", "group": "Game",

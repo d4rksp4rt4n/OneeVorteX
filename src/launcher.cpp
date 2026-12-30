@@ -420,6 +420,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     scale_ = std::clamp(std::atoi(Text("gpu.resolution_scale_x").c_str()), 1, 3);
     aniso_ = std::clamp(std::atoi(Text("gpu.anisotropic_override").c_str()), -1, 5);
     mips_ = Text("gpu.xenos.generate_missing_mips") == "true";
+    fast_ = Text("gpu.xenos.resolve_to_textures") == "true";
     {
       const std::string effect = Text("gpu.xenos.present_effect");
       upscale_ = effect == "fsr" ? 1 : effect == "cas" ? 2 : 0;
@@ -442,6 +443,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     wide_camera_ = Text("onechanbara.wide_camera_range") == "true";
     pull_in_ = Text("onechanbara.camera_pull_in") != "false";
     show_launcher_ = Text("onechanbara.show_launcher") != "false";
+    skip_intro_ = Text("onechanbara.skip_intro") == "true";
     keyboard_ = Text("hid.mnk_mode") == "true";
     apart_ = Text("hid.mnk_own_user") == "true";
   }
@@ -709,8 +711,13 @@ class LauncherDialog final : public rex::ui::DialogBase {
     ImGui::SetItemTooltip("Smooths jagged edges at the game's resolution, before upscaling.");
     ImGui::Checkbox("Generate missing mipmaps", &mips_);
     ImGui::SetItemTooltip("Less shimmer on distant surfaces.");
+    ImGui::Checkbox("Faster rendering", &fast_);
+    ImGui::SetItemTooltip("Much faster above 720p. Turn it off if the picture has glitches.");
     ImGui::Checkbox("Depth of field", &dof_);
     ImGui::SetItemTooltip("The game's distance blur.");
+    ImGui::SameLine(150 * s_);
+    ImGui::Checkbox("Proportional text spacing", &spacing_);
+    ImGui::SetItemTooltip("Spaces letters by their width; off keeps the console's even spacing.");
     ImGui::SetNextItemWidth(150 * s_);
     ImGui::SliderInt("Field of view", &fov_, 50, 150, "%d%%", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SetItemTooltip("100%% is the game's own view; higher shows more around you.");
@@ -722,8 +729,6 @@ class LauncherDialog final : public rex::ui::DialogBase {
     DrawMonitor();
     ImGui::Checkbox("Mute in the background", &quiet_);
     ImGui::SetItemTooltip("No sound while another window is in front.");
-    ImGui::Checkbox("Proportional text spacing", &spacing_);
-    ImGui::SetItemTooltip("Spaces letters by their width; off keeps the console's even spacing.");
     ImGui::SetNextItemWidth(150 * s_);
     ImGui::SliderInt("Camera speed", &camera_speed_, 50, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SetItemTooltip("How fast the right stick turns the camera. 100%% is the game's own speed.");
@@ -739,6 +744,8 @@ class LauncherDialog final : public rex::ui::DialogBase {
     ImGui::SetItemTooltip("They are two players instead of one. The first to press Start is player 1.\n"
                           "Two controllers are always two players.");
     ImGui::EndDisabled();
+    ImGui::Checkbox("Skip logos and opening movie", &skip_intro_);
+    ImGui::SetItemTooltip("Starts at the title screen, and the movie doesn't play when you wait there.");
     ImGui::Checkbox("Show this launcher at startup", &show_launcher_);
     ImGui::SetItemTooltip("Off: the game starts directly. Hold Shift while starting it to see this again.");
     ImGui::EndTable();
@@ -869,6 +876,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     if (!Set("gpu.resolution_scale_x", scale) || !Set("gpu.resolution_scale_y", scale) ||
         !Set("gpu.anisotropic_override", std::to_string(aniso_)) ||
         !Set("gpu.xenos.generate_missing_mips", mips_ ? "true" : "false") ||
+        !Set("gpu.xenos.resolve_to_textures", fast_ ? "true" : "false") ||
         !Set("gpu.xenos.present_effect", upscale_ == 1 ? "fsr" : upscale_ == 2 ? "cas" : "bilinear") ||
         !Set("gpu.xenos.present_fsr_sharpness_reduction", std::to_string((100 - fsr_sharpness_) * 2)) ||
         !Set("gpu.xenos.present_cas_sharpness", std::to_string(cas_sharpness_)) ||
@@ -885,6 +893,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
         !Set("onechanbara.wide_camera_range", wide_camera_ ? "true" : "false") ||
         !Set("onechanbara.camera_pull_in", pull_in_ ? "true" : "false") ||
         !Set("onechanbara.show_launcher", show_launcher_ ? "true" : "false") ||
+        !Set("onechanbara.skip_intro", skip_intro_ ? "true" : "false") ||
         !Set("hid.mnk_mode", keyboard_ ? "true" : "false") ||
         !Set("hid.mnk_own_user", apart_ ? "true" : "false") || !SaveConfig())
       return;
@@ -906,9 +915,9 @@ class LauncherDialog final : public rex::ui::DialogBase {
   Job game_job_, dlc_job_;
   int scale_ = 2, aniso_ = 5, upscale_ = 0, aa_ = 0, fsr_sharpness_ = 90, cas_sharpness_ = 0,
       fov_ = 100, camera_speed_ = 100, monitor_ = 0, frame_rate_ = 60;
-  bool mips_ = true, vsync_ = true, fullscreen_ = true, spacing_ = true, dof_ = true,
+  bool mips_ = true, fast_ = true, vsync_ = true, fullscreen_ = true, spacing_ = true, dof_ = true,
        wide_camera_ = false, pull_in_ = true, keyboard_ = false, apart_ = false, quiet_ = false,
-       show_launcher_ = true;
+       show_launcher_ = true, skip_intro_ = false;
   std::string error_;
   std::shared_ptr<std::atomic<bool>> update_available_ = CheckForUpdate();
   bool setup_searched_ = false;
